@@ -14,3 +14,4 @@ pnpm-debug.log*
 .idea/
 .vscode/
 !.vscode/settings.json
+.kata.local.toml
