@@ -1,19 +1,12 @@
 # Repository Agent Guidelines
 
-This file is the single source of truth for agent (and human) conventions in
-this repo. A common jvm-OSS standard applies to all six public Node repos
-under `github.com/jvm`; the standard is reproduced below. **Per-repo notes
-follow** the common corpus; per-repo notes never override the standard —
-they add to it.
+These conventions apply to Raindrop. Reconcile drift against this checkout’s scripts, lockfile and workflows.
 
-## Standard jvm-OSS conventions (applies to all repos)
+## Project conventions
 
 ### Stack
 
-- **Runtime:** Node.js 24+ (tested on Node 24.x and Node 26.x in CI)
-- **Package manager:** pnpm 11.x, pinned via `packageManager` in `package.json`
-- **Module system:** ESM (`"type": "module"`)
-- **Language:** TypeScript `^6.0` (current `latest`; matches `porkbun-cli`)
+- Use `package.json` for Node support, pnpm, module type and TypeScript requirements. Check the lockfile for resolved versions and CI for tested runtimes.
 - **Test framework:** vitest (`pnpm test` = `vitest run`, `pnpm test:watch` = `vitest`)
 - **Build:** `tsc` (run via `pnpm build`)
 - **Lint:** ESLint 10 flat config (`pnpm lint` = `eslint .`)
