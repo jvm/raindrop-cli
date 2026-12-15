@@ -14,10 +14,6 @@
 ## Verification
 
 ```bash
-pnpm lint
-pnpm format
-pnpm typecheck
-pnpm test
-pnpm build
+pnpm validate
 pnpm verify-pack
 ```

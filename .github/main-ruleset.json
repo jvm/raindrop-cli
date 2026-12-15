@@ -1,0 +1,38 @@
+{
+  "name": "Require Raindrop checks",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["refs/heads/main"], "exclude": [] } },
+  "rules": [
+    { "type": "deletion" },
+    { "type": "non_fast_forward" },
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 1,
+        "dismiss_stale_reviews_on_push": true,
+        "require_code_owner_review": false,
+        "require_last_push_approval": true,
+        "required_review_thread_resolution": true
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": true,
+        "required_status_checks": [
+          { "context": "Static checks", "integration_id": 15368 },
+          { "context": "Node.js 24 (ubuntu-latest)", "integration_id": 15368 },
+          { "context": "Node.js 26 (ubuntu-latest)", "integration_id": 15368 },
+          { "context": "Node.js 24 (macos-latest)", "integration_id": 15368 },
+          { "context": "Node.js 24 (windows-latest)", "integration_id": 15368 },
+          { "context": "Dependency audit", "integration_id": 15368 },
+          { "context": "Secret scan (betterleaks)", "integration_id": 15368 },
+          { "context": "ShellCheck", "integration_id": 15368 },
+          { "context": "Workflow lint (actionlint + zizmor)", "integration_id": 15368 },
+          { "context": "Analyze JavaScript and TypeScript", "integration_id": 15368 }
+        ]
+      }
+    }
+  ]
+}
