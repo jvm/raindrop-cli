@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,8 @@ it("keeps checkout, installation and the GitHub release out of the npm publisher
   const workflow = await readFile(".github/workflows/release.yml", "utf8");
   const publisher = workflow.split("\n  publish:\n")[1]?.split("\n  verify:\n")[0];
   expect(workflow).toContain("github.ref_protected");
-  expect(workflow).toContain('.reviewDecision == "APPROVED"');
+  expect(workflow).toContain("mergedBy { login ... on User { databaseId } }");
+  expect(workflow).not.toContain("reviewDecision");
   expect(workflow).toContain("needs: [security, reviewed]");
   expect(workflow).toContain("needs: [build, verify]");
   expect(workflow.match(/: write\b/g)).toHaveLength(2);
@@ -18,6 +19,54 @@ it("keeps checkout, installation and the GitHub release out of the npm publisher
   expect(publisher).toContain("npm publish ./raindrop-cli.tgz --ignore-scripts");
   expect(publisher).not.toMatch(/checkout|pnpm|contents: write/);
 });
+
+it("keeps optional reviewers out of the mandatory solo-maintainer checks", async () => {
+  const { rules } = JSON.parse(await readFile(".github/main-ruleset.json", "utf8"));
+  const parameters = (type: string) =>
+    rules.find((rule: { type: string }) => rule.type === type).parameters;
+  expect(parameters("pull_request")).toMatchObject({
+    required_approving_review_count: 0,
+    require_last_push_approval: false,
+    required_review_thread_resolution: true,
+  });
+  const checks = parameters("required_status_checks");
+  expect(checks.strict_required_status_checks_policy).toBe(true);
+  expect(checks.required_status_checks).toHaveLength(10);
+  for (const check of checks.required_status_checks) expect(check.integration_id).toBe(15368);
+  expect(parameters("code_scanning").code_scanning_tools).toMatchObject([
+    { tool: "CodeQL", security_alerts_threshold: "high_or_higher" },
+  ]);
+});
+
+it.skipIf(spawnSync("jq", ["--version"]).status !== 0)(
+  "accepts only the exact owner-merged main PR in the release workflow",
+  async () => {
+    const workflow = await readFile(".github/workflows/release.yml", "utf8");
+    const filter = workflow.match(/jq -e --arg sha "\$GITHUB_SHA" '(any\([^']+)'/)?.[1];
+    if (!filter) throw new Error("Missing release PR predicate");
+    const pr = {
+      merged: true,
+      baseRepository: { nameWithOwner: "jvm/raindrop-cli" },
+      baseRefName: "main",
+      mergeCommit: { oid: "release" },
+      mergedBy: { login: "jvm", databaseId: 60543 },
+    };
+    const accepts = (overrides: Partial<typeof pr>) => {
+      const associatedPullRequests = { nodes: [{ ...pr, ...overrides }] };
+      const input = JSON.stringify({
+        data: { repository: { object: { associatedPullRequests } } },
+      });
+      return spawnSync("jq", ["-e", "--arg", "sha", "release", filter], { input }).status === 0;
+    };
+    expect(accepts({})).toBe(true);
+    expect(accepts({ merged: false })).toBe(false);
+    expect(accepts({ baseRepository: { nameWithOwner: "fork/raindrop-cli" } })).toBe(false);
+    expect(accepts({ baseRefName: "other" })).toBe(false);
+    expect(accepts({ mergeCommit: { oid: "other" } })).toBe(false);
+    expect(accepts({ mergedBy: { login: "jvm", databaseId: 1 } })).toBe(false);
+    expect(accepts({ mergedBy: { login: "other", databaseId: 60543 } })).toBe(false);
+  },
+);
 
 it.skipIf(process.platform === "win32")(
   "separates reversible preparation from validated main-only local tagging",
