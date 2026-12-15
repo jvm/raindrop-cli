@@ -9,30 +9,32 @@ These conventions apply to Raindrop. Reconcile drift against this checkout’s s
 - Use `package.json` for Node support, pnpm, module type and TypeScript requirements. Check the lockfile for resolved versions and CI for tested runtimes.
 - **Test framework:** vitest (`pnpm test` = `vitest run`, `pnpm test:watch` = `vitest`)
 - **Build:** `tsc` (run via `pnpm build`)
-- **Lint:** ESLint 10 flat config (`pnpm lint` = `eslint .`)
+- **Lint:** ESLint 10 flat config (`pnpm lint` = `eslint . --max-warnings=0`)
 - **Format:** Prettier (`pnpm format` = `prettier --write .`, `pnpm format:check` = `prettier --check .`)
 
 ### Dev commands
 
 All commands use pnpm.
 
-| Command                   | Purpose                                                             |
-| ------------------------- | ------------------------------------------------------------------- |
-| `pnpm install`            | Install deps (uses `pnpm-lock.yaml`)                                |
-| `pnpm lint`               | Run ESLint                                                          |
-| `pnpm format`             | Format with Prettier                                                |
-| `pnpm format:check`       | Verify formatting (used in CI)                                      |
-| `pnpm typecheck`          | `tsc --noEmit`                                                      |
-| `pnpm test`               | Run vitest once                                                     |
-| `pnpm test:watch`         | Run vitest in watch mode                                            |
-| `pnpm build`              | Compile to `dist/` via `tsc`                                        |
-| `pnpm audit`              | `pnpm audit --audit-level=high`                                     |
-| `pnpm verify-pack`        | `npm pack --dry-run`                                                |
-| `pnpm validate`           | lint + format:check + typecheck + test + build + audit              |
-| `pnpm security:secrets`   | betterleaks on the working tree (full scan)                         |
-| `pnpm security:scripts`   | shellcheck on `*.sh` (skipped if shellcheck not on PATH)            |
-| `pnpm security:workflows` | actionlint on `.github/workflows/*.yml` (skipped if not on PATH)    |
-| `pnpm security:local`     | audit + secrets + scripts + workflows (opt-in, full local security) |
+| Command                   | Purpose                                                                             |
+| ------------------------- | ----------------------------------------------------------------------------------- |
+| `pnpm install`            | Install deps (uses `pnpm-lock.yaml`)                                                |
+| `pnpm lint`               | Run ESLint                                                                          |
+| `pnpm format`             | Format with Prettier                                                                |
+| `pnpm format:check`       | Verify formatting (used in CI)                                                      |
+| `pnpm typecheck`          | `tsc --noEmit`                                                                      |
+| `pnpm test`               | Run vitest once                                                                     |
+| `pnpm test:watch`         | Run vitest in watch mode                                                            |
+| `pnpm build`              | Compile to `dist/` via `tsc`                                                        |
+| `pnpm audit:prod`         | Audit runtime dependencies; fail at high severity                                   |
+| `pnpm audit:all`          | Audit the full lockfile; fail at high severity                                      |
+| `pnpm check:generated`    | Lint specs and verify generated docs and code without writes                        |
+| `pnpm verify-pack`        | Pack, install in a temp directory and smoke-test the CLI                            |
+| `pnpm validate`           | lint + format:check + typecheck + generated checks + test (builds once) + audit:all |
+| `pnpm security:secrets`   | betterleaks on the working tree (full scan)                                         |
+| `pnpm security:scripts`   | shellcheck on `*.sh` (skipped if shellcheck not on PATH)                            |
+| `pnpm security:workflows` | actionlint on `.github/workflows/*.yml` (skipped if not on PATH)                    |
+| `pnpm security:local`     | audit + secrets + scripts + workflows (opt-in, full local security)                 |
 
 ### Code style
 
@@ -59,8 +61,8 @@ All commands use pnpm.
   git hooks. CI is the source of truth; hooks are a fast feedback loop, not
   a guarantee.
 - **Secret scan:** betterleaks on every PR and push (`security.yml`).
-- **CodeQL:** weekly + on PRs that touch `src/**` (`security.yml`).
-- **Dependency audit:** `pnpm audit --audit-level=high` on every PR (`ci.yml`).
+- **CodeQL:** weekly, main pushes and PRs targeting main (`codeql.yml`).
+- **Dependency audit:** production and full lockfile checks on every PR (`security.yml`).
   Use pnpm so the repo stays pnpm-first and CI does not depend on a
   package-lock.
 - **No rule-ignoring workflow flags** (for example, actionlint `-ignore`);
@@ -70,10 +72,9 @@ All commands use pnpm.
 - **All GitHub Actions are pinned by SHA**, with a comment showing the
   version (e.g., `# v6.0.2`). Update SHAs in a dedicated PR, not in
   feature PRs.
-- **Dependabot** is enabled for both `npm` and `github-actions`
-  ecosystems; minor/patch are auto-merged only after CI is green.
-- **Branch protection** (set in repo settings, not in code) requires
-  `ci` and `security` to pass.
+- **Dependabot** groups minor/patch npm updates and GitHub Actions updates.
+- **Branch protection** is configured separately in GitHub settings.
+  Keep `.github/main-ruleset.json` in sync with check names.
 
 ### Commit and PR conventions
 
@@ -97,7 +98,8 @@ Agent-friendly and script-friendly CLI for Raindrop.io.
 
 ### Key entry points
 
-- `src/cli.ts` — command definitions and output contract
+- `src/cli.ts` — entry point, global options and registration
+- `src/commands/` — command definitions and shared action helpers
 - `src/core/` — auth, config, request, output, and safety helpers
 - `spec/commands.yaml` — source of truth for generated command docs/specs
 - `scripts/codegen.ts` — regenerates `src/generated/command-specs.ts` and `docs/commands.md`
@@ -112,4 +114,4 @@ Agent-friendly and script-friendly CLI for Raindrop.io.
 - Never print or snapshot access tokens, refresh tokens, client secrets, or Authorization headers.
 - Tests must use mocks or local helpers and must not require live Raindrop credentials.
 - Run `pnpm codegen` after editing `spec/commands.yaml`.
-- The Homebrew formula in `formula/raindrop-cli.rb` is regenerated by `release.yml`; do not hand-edit it for tag releases.
+- `release.yml` generates `formula/raindrop-cli.rb` from the `.rb.in` template after checking npm provenance. Do not hand-edit the generated formula.
