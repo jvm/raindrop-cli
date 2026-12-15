@@ -1,10 +1,13 @@
-import { mkdir, readFile, writeFile, rm, chmod, stat } from "./safe-io.js";
 import { spawnSync } from "node:child_process";
-import { dirname } from "node:path";
+import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { dirname, join } from "node:path";
 import { parse, stringify } from "smol-toml";
+import { lstat, mkdir, open, readFile, rename, rm, rmdir, writeFile } from "./safe-io.js";
 import { CLIError, ExitCode } from "./errors.js";
 import { configPath, credentialsPath, profilesPath } from "./paths.js";
-import { safeProfileName } from "./validators.js";
+import { collectionAliases, safeProfileName } from "./validators.js";
 import { getProfileConfig } from "./profiles-map.js";
 
 export type Config = {
@@ -19,6 +22,7 @@ export type Config = {
 };
 
 export type CredentialProfile = {
+  revision?: string;
   access_token?: string;
   refresh_token?: string;
   token_type?: string;
@@ -61,167 +65,169 @@ export function activeConfigPath(): string {
 export async function writeConfig(config: Config, path?: string): Promise<void> {
   runtimeCache = undefined;
   const resolved = path ?? activeConfigPath();
-  await mkdir(dirname(resolved), { recursive: true });
-  await writeFile(resolved, stringify(config), "utf8");
+  await mkdir(dirname(resolved), { recursive: true, mode: 0o700 });
+  await writeFile(resolved, stringify(config), { mode: 0o600 });
 }
 
-export async function assertPrivateFile(path: string): Promise<void> {
-  if (process.platform === "win32") {
-    await assertWindowsOwnerOnly(path);
-    return;
-  }
+function insecureFile(): CLIError {
+  return new CLIError({
+    code: "credentials_insecure_permissions",
+    message: "Cannot verify a private, user-owned credentials file",
+    hint: "Inspect the file and run raindrop doctor --fix-permissions",
+    exitCode: ExitCode.Auth,
+  });
+}
+
+// Use native SIDs, not localized account names or parsed icacls output.
+// Neither the path nor the operation is interpolated into the script.
+const aclScript = `
+$ErrorActionPreference = 'Stop'
+$file = $env:RD_FILE
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$type = [Security.Principal.SecurityIdentifier]
+if (!$sid -or ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint)) { exit 1 }
+if ($env:RD_FIX -eq 'yes') {
+  $acl = [Security.AccessControl.FileSecurity]::new()
+  $acl.SetOwner($sid)
+  $acl.SetAccessRuleProtection($true, $false)
+  $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'Allow'))
+  [IO.File]::SetAccessControl($file, $acl)
+}
+$acl = [IO.File]::GetAccessControl($file)
+if (!$acl.GetOwner($type).Equals($sid)) { exit 1 }
+$own = $false
+foreach ($rule in $acl.GetAccessRules($true, $true, $type)) {
+  if ($rule.AccessControlType -ne 'Allow') { continue }
+  if ($rule.IdentityReference.Equals($sid)) { $own = $true }
+  elseif ($rule.IdentityReference.Value -notin 'S-1-5-18','S-1-5-32-544') { exit 1 }
+}
+if (!$own) { exit 1 }
+[Console]::Write('private')
+`;
+
+function windowsAcl(path: string, fix: boolean) {
+  const root = process.env.SystemRoot;
+  if (!root) throw insecureFile();
+  const result = spawnSync(
+    join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+    ["-NoProfile", "-NonInteractive", "-Command", aclScript],
+    {
+      encoding: "utf8",
+      timeout: 10000,
+      env: { SystemRoot: root, RD_FILE: path, RD_FIX: fix ? "yes" : "no" },
+    },
+  );
+  if (result.status !== 0 || result.stdout !== "private") throw insecureFile();
+}
+
+async function privateFile(path: string, operation: "check" | "repair" | "read") {
+  const windows = process.platform === "win32";
+  const entry = await lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw insecureFile();
+    return undefined;
+  });
+  if (!entry) return;
+  if (!entry.isFile() || entry.nlink !== 1n) throw insecureFile();
+  const file = await open(
+    path,
+    windows ? "r" : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  ).catch(() => {
+    throw insecureFile();
+  });
   try {
-    const s = await stat(path);
-    if ((s.mode & 0o077) !== 0) {
-      throw new CLIError({
-        code: "credentials_insecure_permissions",
-        message: `Credential file is group/world readable: ${path}`,
-        hint: "Run: chmod 600 ~/.config/raindrop/credentials.json",
-        exitCode: ExitCode.Auth,
-      });
+    const info = await file.stat({ bigint: true });
+    if (!info.isFile() || info.ino !== entry.ino || info.dev !== entry.dev || info.nlink !== 1n)
+      throw insecureFile();
+    if (windows) {
+      windowsAcl(path, operation === "repair");
+      const after = await lstat(path, { bigint: true });
+      if (after.ino !== info.ino || after.dev !== info.dev || !after.isFile()) throw insecureFile();
+    } else {
+      if (Number(info.uid) !== process.getuid?.()) throw insecureFile();
+      if (operation === "repair") await file.chmod(0o600);
+      if (((await file.stat()).mode & 0o077) !== 0) throw insecureFile();
     }
-  } catch (error: any) {
-    if (error?.code === "ENOENT") return;
+    if (operation === "read") return await file.readFile("utf8");
+  } finally {
+    await file.close();
+  }
+}
+
+export async function assertPrivateFile(path: string) {
+  await privateFile(path, "check");
+}
+export async function fixPrivateFilePermissions(path: string) {
+  await privateFile(path, "repair");
+}
+
+export async function readCredentials(path = credentialsPath()): Promise<Credentials> {
+  try {
+    const text = await privateFile(path, "read");
+    if (text === undefined) return { profiles: {} };
+    return JSON.parse(text) as Credentials;
+  } catch (error) {
+    if (error instanceof CLIError) throw error;
+    throw new CLIError({
+      code: "credentials_invalid",
+      message: "Could not read credentials file",
+      exitCode: ExitCode.Auth,
+    });
+  }
+}
+
+export async function writeCredentials(credentials: Credentials): Promise<void> {
+  runtimeCache = undefined;
+  // Neither a profile name nor a custom config file can select the credentials file.
+  const destination = credentialsPath();
+  const dir = dirname(destination);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const tmp = join(dir, `.credentials-${randomUUID()}.tmp`);
+  const file = await open(tmp, "wx", 0o600);
+  try {
+    try {
+      // Secure the new file before writing secrets. On POSIX, use the open handle.
+      if (process.platform === "win32") windowsAcl(tmp, true);
+      else await file.chmod(0o600);
+      await file.writeFile(`${JSON.stringify(credentials, null, 2)}\n`);
+    } finally {
+      await file.close();
+    }
+    // Replace the directory entry atomically instead of following a symlink.
+    await rename(tmp, destination);
+  } catch (error) {
+    await rm(tmp, { force: true });
     throw error;
   }
 }
 
-function windowsOwnerPrincipal(): string | undefined {
-  const user = process.env.USERNAME;
-  if (!user) return undefined;
-  const domain = process.env.USERDOMAIN;
-  return domain ? `${domain}\\${user}` : user;
-}
-
-/**
- * Pull the principal name from a single icacls output line.
- *   "  C:\path\file.txt:(F)"                    -> "C:\path\file.txt"
- *   "  C:\path\file.txt BUILTIN\Admins:(F)"     -> "BUILTIN\Admins"
- *   "        NT AUTHORITY\SYSTEM:(F)"            -> "AUTHORITY\SYSTEM"
- * icacls repeats the file path before the principal. The original
- * (regex-based) implementation skipped the first whitespace-separated
- * token when it was followed by a space. We replicate that with a
- * linear scan, no regex.
- */
-function extractIcaclsPrincipal(line: string): string | null {
-  // Skip leading whitespace.
-  let i = 0;
-  while (i < line.length && isAsciiWhitespace(line.charCodeAt(i))) i++;
-  if (i >= line.length) return null;
-  // Find the first whitespace or ":(" anchor.
-  let end = i;
-  while (end < line.length) {
-    const c = line.charCodeAt(end);
-    if (isAsciiWhitespace(c)) break;
-    if (c === 0x3a /* ":" */ && line.charCodeAt(end + 1) === 0x28 /* "(" */) break;
-    end++;
+// Hold the cross-process lock only during local read/modify/write, never over HTTP.
+export async function updateCredentials(update: (current: Credentials) => void): Promise<void> {
+  const path = credentialsPath();
+  const lock = `${path}.lock`;
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await mkdir(lock, { mode: 0o700 });
+      break;
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+      if (attempt >= 200)
+        throw new CLIError({
+          code: "credentials_busy",
+          message: "Credentials are locked",
+          hint: "Retry after other commands finish; inspect credentials.json.lock if a process crashed",
+          exitCode: ExitCode.Auth,
+        });
+      await delay(50);
+    }
   }
-  // The original regex's optional group `(?:\S.*?\s)?` matches only
-  // when followed by a space. So: if the first run was terminated by
-  // whitespace (the file-path prefix case), skip it and capture the
-  // next token up to ":(". Otherwise the first run IS the principal.
-  if (end < line.length && isAsciiWhitespace(line.charCodeAt(end))) {
-    i = end;
-    while (i < line.length && isAsciiWhitespace(line.charCodeAt(i))) i++;
-  }
-  if (i >= line.length) return null;
-  const colonParen = line.indexOf(":(", i);
-  if (colonParen === -1) return null;
-  const principal = line.slice(i, colonParen).trim();
-  return principal.length > 0 ? principal : null;
-}
-
-function isAsciiWhitespace(code: number): boolean {
-  // space, tab, carriage return, line feed
-  return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
-}
-
-export async function fixPrivateFilePermissions(path: string): Promise<void> {
-  if (process.platform === "win32") await setWindowsOwnerOnlyAcl(path);
-  else await chmod(path, 0o600);
-}
-
-async function setWindowsOwnerOnlyAcl(path: string): Promise<void> {
-  if (process.platform !== "win32") return;
-  const owner = windowsOwnerPrincipal();
-  if (!owner) return;
   try {
-    spawnSync("icacls", [path, "/inheritance:r"], { stdio: "ignore" });
-    spawnSync("icacls", [path, "/grant:r", `${owner}:F`], { stdio: "ignore" });
-  } catch {
-    // best effort; skip silently if icacls is unavailable
+    const creds = await readCredentials(path);
+    update(creds);
+    await writeCredentials(creds);
+  } finally {
+    await rmdir(lock);
   }
-}
-
-async function assertWindowsOwnerOnly(path: string): Promise<void> {
-  if (process.platform !== "win32") return;
-  try {
-    const s = await stat(path);
-    if (!s.isFile()) return;
-  } catch (error: any) {
-    if (error?.code === "ENOENT") return;
-    return;
-  }
-  const owner = windowsOwnerPrincipal();
-  if (!owner) return;
-  let result;
-  try {
-    result = spawnSync("icacls", [path], { encoding: "utf8" });
-  } catch {
-    return;
-  }
-  if (result.status !== 0 || !result.stdout) return;
-  const stdout = String(result.stdout);
-  const lines = stdout.split(/\r?\n/).filter((line) => line.indexOf(":(") !== -1);
-  const principals = lines
-    .map(extractIcaclsPrincipal)
-    .filter((principal): principal is string => Boolean(principal) && principal !== path);
-  const trusted = new Set([
-    owner.toLowerCase(),
-    "nt authority\\system",
-    "builtin\\administrators",
-    "administrators",
-  ]);
-  const foreign = principals.filter((principal) => !trusted.has(principal.toLowerCase()));
-  if (foreign.length > 0) {
-    throw new CLIError({
-      code: "credentials_insecure_permissions",
-      message: `Credential file is readable by other principals on Windows: ${foreign.join(", ")}`,
-      hint: "Re-run: raindrop doctor --fix-permissions",
-      exitCode: ExitCode.Auth,
-    });
-  }
-}
-
-export async function readCredentials(path = credentialsPath()): Promise<Credentials> {
-  await assertPrivateFile(path);
-  try {
-    return JSON.parse(await readFile(path, "utf8")) as Credentials;
-  } catch (error: any) {
-    if (error?.code === "ENOENT") return { profiles: {} };
-    throw new CLIError({
-      code: "credentials_invalid",
-      message: `Could not read credentials: ${error.message}`,
-      exitCode: ExitCode.Auth,
-    });
-  }
-}
-
-export async function writeCredentials(
-  credentials: Credentials,
-  path = credentialsPath(),
-): Promise<void> {
-  runtimeCache = undefined;
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${JSON.stringify(credentials, null, 2)}\n`, {
-    mode: 0o600,
-  });
-  if (process.platform === "win32") await setWindowsOwnerOnlyAcl(path);
-  else await chmod(path, 0o600);
-}
-
-export async function deleteCredentials(path = credentialsPath()): Promise<void> {
-  await rm(path, { force: true });
 }
 
 export async function readProfiles(path = profilesPath()): Promise<Profiles> {
@@ -239,8 +245,8 @@ export async function readProfiles(path = profilesPath()): Promise<Profiles> {
 
 export async function writeProfiles(profiles: Profiles, path = profilesPath()): Promise<void> {
   runtimeCache = undefined;
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${JSON.stringify(profiles, null, 2)}\n`, "utf8");
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  await writeFile(path, `${JSON.stringify(profiles, null, 2)}\n`, { mode: 0o600 });
 }
 
 export async function activeProfileName(explicit?: string): Promise<string> {
@@ -286,11 +292,15 @@ async function buildRuntime(flags: Record<string, unknown>): Promise<RuntimeCont
     profile,
     output: outputFrom(flags, p, cfg),
     default_collection: firstNumber(
-      flags.collection,
-      process.env.RAINDROP_DEFAULT_COLLECTION,
-      p.default_collection,
-      cfg.default_collection,
-      0,
+      ...[
+        flags.collection,
+        process.env.RAINDROP_DEFAULT_COLLECTION,
+        p.default_collection,
+        cfg.default_collection,
+        0,
+      ].map((value) =>
+        typeof value === "string" ? (collectionAliases.get(value.toLowerCase()) ?? value) : value,
+      ),
     ),
     default_limit: firstNumber(
       flags.limit,
@@ -334,10 +344,9 @@ function outputFrom(
   file: Config,
 ): "json" | "human" {
   if (flags.human) return "human";
-  if (flags.json) return "json";
+  if (flags.json || flags.compact || flags.ndjson || flags.fields) return "json";
   return firstDefined(process.env.RAINDROP_OUTPUT, profile.output, file.output, "json") as
-    | "json"
-    | "human";
+    "json" | "human";
 }
 
 function firstDefined<T>(...values: Array<T | undefined | null | "">): T {

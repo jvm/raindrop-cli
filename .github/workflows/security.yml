@@ -2,16 +2,9 @@ name: Security
 
 on:
   workflow_call:
-    inputs:
-      upload-artifact:
-        description: Upload the betterleaks SARIF report as a workflow artifact.
-        type: boolean
-        required: false
-        default: false
   push:
     branches: [main]
   pull_request:
-    paths: ["src/**", "package.json", "pnpm-lock.yaml", ".github/workflows/**"]
   schedule:
     - cron: "37 4 * * 2"
   workflow_dispatch:
@@ -36,36 +29,34 @@ jobs:
         uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093 # v6.0.8
         with:
           package_json_file: "package.json"
-      - name: Create temporary package-lock for npm audit
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "24"
+      # Use the built-in command: pnpm 11 installs the project before running
+      # package scripts on a fresh checkout. Auditing needs only the lockfile.
       - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high
+        run: pnpm audit --prod --audit-level=high
+      - name: Audit full lockfile including development dependencies
+        run: pnpm audit --audit-level=high
 
   secrets:
     name: Secret scan (betterleaks)
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      contents: read
-      security-events: write
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
-          fetch-depth: 0
           persist-credentials: false
       - name: Install betterleaks
         run: |
-          BETTERLEAKS_VERSION=1.5.0
+          cd "$RUNNER_TEMP"
+          BETTERLEAKS_VERSION=1.10.1
           curl -sSfL "https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/betterleaks_${BETTERLEAKS_VERSION}_linux_x64.tar.gz" -o betterleaks.tar.gz
+          echo 'c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e  betterleaks.tar.gz' | sha256sum --check
           tar -xzf betterleaks.tar.gz betterleaks
           sudo install -m 0755 betterleaks /usr/local/bin/betterleaks
       - name: Run betterleaks
-        run: betterleaks dir . --no-banner --redact --exit-code=2 --report-path betterleaks.sarif --report-format sarif
-      - name: Upload betterleaks SARIF
-        if: always() && inputs.upload-artifact
-        uses: github/codeql-action/upload-sarif@c35d1b164463ee62a100735382aaaa525c5d3496 # codeql-bundle-v2.25.6
-        with:
-          sarif_file: betterleaks.sarif
+        run: betterleaks dir . --no-banner --redact --exit-code=2
 
   shellcheck:
     name: ShellCheck
@@ -100,11 +91,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download --repo zizmorcore/zizmor \
+          gh release download v1.33.1 --repo zizmorcore/zizmor \
             --pattern 'zizmor-x86_64-unknown-linux-gnu.tar.gz' \
             --output /tmp/zizmor.tar.gz
-          tar xzf /tmp/zizmor.tar.gz -C /usr/local/bin zizmor
-          chmod +x /usr/local/bin/zizmor
+          echo '3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43  /tmp/zizmor.tar.gz' | sha256sum --check
+          tar xzf /tmp/zizmor.tar.gz -C "$RUNNER_TEMP" zizmor
+          sudo install -m 0755 "$RUNNER_TEMP/zizmor" /usr/local/bin/zizmor
       - name: Run zizmor
         run: |
           zizmor --color always \

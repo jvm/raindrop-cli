@@ -12,17 +12,7 @@ export default tseslint.config(
     files: ["**/*.ts", "**/*.tsx"],
     languageOptions: {
       parserOptions: {
-        projectService: {
-          allowDefaultProject: [
-            "scripts/*.ts",
-            "scripts/lib/*.ts",
-            "test/*.ts",
-            "test/helpers/*.ts",
-            "test/smoke/*.ts",
-            "vitest.config.ts",
-          ],
-          maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 50,
-        },
+        project: "./tsconfig.lint.json",
         tsconfigRootDir: import.meta.dirname,
       },
     },

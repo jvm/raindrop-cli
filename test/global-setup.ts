@@ -8,5 +8,11 @@
 import { execFileSync } from "node:child_process";
 
 export async function setup() {
-  execFileSync("pnpm", ["build"], { stdio: "inherit" });
+  // pnpm is a .cmd shim on Windows. Run its JS entry point without a shell.
+  const cli = process.env.npm_execpath;
+  if (cli && /\.[cm]?js$/i.test(cli)) {
+    execFileSync(process.execPath, [cli, "build"], { stdio: "inherit" });
+  } else {
+    execFileSync("pnpm", ["build"], { stdio: "inherit" });
+  }
 }

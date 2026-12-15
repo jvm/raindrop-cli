@@ -1,0 +1,5 @@
+reviews:
+  auto_review:
+    enabled: false
+  auto_approvals:
+    enabled: false

@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 This project aims to follow [Semantic Versioning](https://semver.org/). Breaking changes include incompatible changes to command names, required arguments, JSON output contracts, structured error envelopes, stable exit codes, or safety behavior such as `--force` requirements.
 
+## [Unreleased]
+
+- **Breaking:** require `--force` for `jobs prune`, `collection merge`, `tag merge`, `bookmark bulk-create` and `bookmark bulk-update`. Preview with `--dry-run`.
+- Require HTTPS outside loopback and check webhook addresses at connection time. Block redirects except for one HTTP 307 to HTTPS Amazon S3 when downloading a permanent copy, without forwarding Raindrop credentials. Refuse to overwrite a file created during download without `--force`.
+- Bind automatic OAuth login to a short-lived callback state, support `--manual-code-stdin`, and reject stale token refreshes. Check credential ownership and permissions before use.
+- Limit buffered requests and responses to 16 MiB, paginated results to 1,000 pages or 64 MiB, and imports to 10,000 bookmarks and 32 folder levels.
+- Correct tag renames and display, duplicate detection, highlight changes, opaque backup IDs, binary ZIP delivery, HTML uploads and rate-limit waits.
+- Add nested searches, structured filters, bookmark metadata, reminders, moves, bulk tagging and duplicate-aware import previews.
+- Add library health checks, reviewable organization plans and opt-in read-only MCP commands for semantic search, bookmark content and classification checks.
+- Support Raindrop 7 names for Drops, Inbox and Deleted without changing existing command IDs or JSON labels.
+- Fix `api request --no-auth`, restrict authenticated absolute URLs to the configured origin, and keep environment credentials isolated on 401.
+- Add per-attempt HTTP timeouts, safer retry behavior, private credential writes and redacted diagnostics. Webhook delivery receipts now show only the origin.
+- Return structured usage errors with exit code 2. Fix backup wait and prune defaults; validate durations before starting jobs.
+- Add command schemas, safety metadata, examples, nested completion, bounded tables and destructive previews.
+- Add `--compact` and paginated `--all`, `--fields` and `--ndjson` modes for bookmark and highlight queries.
+- Split command implementations by domain. Audit the pnpm lockfile, check generated references, smoke-test installations across operating systems and verify the published release artifact.
+
 ## [0.2.4] - 2026-06-15
 
 ### Security

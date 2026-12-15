@@ -57,15 +57,14 @@ export async function reportInstallTelemetry(
     const state = await readInstallTelemetryState(statePath);
     if (state.lastReportedVersion === version) return;
 
-    await mkdir(dirname(statePath), { recursive: true });
-    await writeFile(
-      statePath,
-      `${JSON.stringify({ lastReportedVersion: version }, null, 2)}\n`,
-      "utf8",
-    );
+    await mkdir(dirname(statePath), { recursive: true, mode: 0o700 });
+    await writeFile(statePath, `${JSON.stringify({ lastReportedVersion: version }, null, 2)}\n`, {
+      mode: 0o600,
+    });
 
     const params = new URLSearchParams({ tool: TOOL_NAME, version });
     await fetch(`${endpoint}?${params.toString()}`, {
+      redirect: "error",
       headers: { "User-Agent": installTelemetryUserAgent(version) },
       signal: AbortSignal.timeout(REPORT_INSTALL_TIMEOUT_MS),
     });

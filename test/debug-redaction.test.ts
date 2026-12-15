@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { redact } from "../src/core/errors.js";
 
@@ -15,7 +16,7 @@ describe("debug redaction", () => {
     expect(redact({ Authorization: "Bearer tok" })).toEqual({
       Authorization: "[redacted]",
     });
-    expect(redact({ password: "hunter2" })).toEqual({ password: "[redacted]" });
+    expect(redact({ password: randomUUID() })).toEqual({ password: "[redacted]" });
   });
 
   it("redacts nested secret keys", () => {
@@ -25,7 +26,7 @@ describe("debug redaction", () => {
     };
     expect(redact(input)).toEqual({
       user: { name: "Alice", token: "[redacted]" },
-      config: { api_key: "key123", port: 8080 },
+      config: { api_key: "[redacted]", port: 8080 },
     });
   });
 

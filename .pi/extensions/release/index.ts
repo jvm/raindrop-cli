@@ -35,13 +35,14 @@ const RELEASE_FILES = [
   "CHANGELOG.md",
   "docs/commands.md",
   "src/generated/command-specs.ts",
-  "pnpm-lock.yaml",
+  "skills/raindrop-cli/references/commands.md",
+  "skills/raindrop-cli/references/auth.md",
+  "skills/raindrop-cli/references/output.md",
 ] as const;
 
 const REPO_OWNER = "jvm";
 const REPO_NAME = "raindrop-cli";
 const REPO_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}`;
-const WORKFLOW_RUN_URL = `${REPO_URL}/actions/workflows/release.yml`;
 const DIFF_LINE_LIMIT = 120;
 
 function shellQuote(value: string): string {
@@ -129,6 +130,8 @@ function restoreFiles(snapshots: readonly FileSnapshot[]): void {
   for (const snapshot of snapshots) {
     if (snapshot.content !== undefined) {
       writeFileSync(snapshot.path, snapshot.content);
+    } else {
+      rmSync(snapshot.path, { force: true });
     }
   }
 }
@@ -184,7 +187,8 @@ function applyChangelogEdit(changelog: string, hasUnreleased: boolean, newSectio
  * lines below untouched.
  */
 function updateChangelogFooter(changelog: string, newVersion: string): string {
-  const footerPattern = /^(\[Unreleased\]: https:\/\/github\.com\/[^/]+\/[^/]+\/compare\/)v[\d.]+(\.\.\.HEAD)$/m;
+  const footerPattern =
+    /^(\[Unreleased\]: https:\/\/github\.com\/[^/]+\/[^/]+\/compare\/)v[\d.]+(\.\.\.HEAD)$/m;
   const match = changelog.match(footerPattern);
   if (!match) return changelog;
 
@@ -206,7 +210,12 @@ function applyPackageJsonVersionEdit(packageJson: string, newVersion: string): s
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
-function applyRelease(cwd: string, state: CurrentState, version: string, editedSection: string): void {
+function applyRelease(
+  cwd: string,
+  state: CurrentState,
+  version: string,
+  editedSection: string,
+): void {
   updateJsonFile(join(cwd, "package.json"), (pkg) => {
     pkg.version = version;
   });
@@ -221,7 +230,7 @@ function applyRelease(cwd: string, state: CurrentState, version: string, editedS
 
 async function run(command: string, cwd: string): Promise<CommandResult> {
   return await new Promise((resolve, reject) => {
-    const child = spawn("bash", ["-lc", command], { cwd, env: process.env });
+    const child = spawn("bash", ["-c", command], { cwd, env: process.env });
     let stdout = "";
     let stderr = "";
     child.stdout?.on("data", (chunk: Buffer) => {
@@ -237,7 +246,11 @@ async function run(command: string, cwd: string): Promise<CommandResult> {
         resolve({ stdout, stderr, code: exit });
       } else {
         const output = [stderr.trim(), stdout.trim()].filter(Boolean).join("\n");
-        reject(new Error(`Command failed with exit code ${exit}: ${command}${output ? `\n${output}` : ""}`));
+        reject(
+          new Error(
+            `Command failed with exit code ${exit}: ${command}${output ? `\n${output}` : ""}`,
+          ),
+        );
       }
     });
   });
@@ -245,7 +258,7 @@ async function run(command: string, cwd: string): Promise<CommandResult> {
 
 async function runTolerant(command: string, cwd: string): Promise<TolerantResult> {
   return await new Promise((resolve, reject) => {
-    const child = spawn("bash", ["-lc", command], { cwd, env: process.env });
+    const child = spawn("bash", ["-c", command], { cwd, env: process.env });
     let stdout = "";
     let stderr = "";
     child.stdout?.on("data", (chunk: Buffer) => {
@@ -261,26 +274,18 @@ async function runTolerant(command: string, cwd: string): Promise<TolerantResult
   });
 }
 
-function parseGitStatus(output: string): string[] {
-  return output
-    .split("\n")
-    .map((line) => line.trimEnd())
-    .filter(Boolean)
-    .map((line) => line.slice(3));
+async function cleanHead(cwd: string): Promise<string> {
+  if ((await run("git status --porcelain --untracked-files=all", cwd)).stdout)
+    throw new Error("Start with a clean checkout, including release files.");
+  return (await run("git rev-parse --verify HEAD", cwd)).stdout.trim();
 }
 
-function ensureCleanForRelease(statusPaths: string[]): { hasChanges: boolean } {
-  const allowed = new Set<string>(RELEASE_FILES);
-  const unrelated = statusPaths.filter((path) => !allowed.has(path));
-  if (unrelated.length > 0) {
-    throw new Error(
-      `Working tree has changes outside the release files:\n${unrelated.map((path) => `- ${path}`).join("\n")}\n\nCommit, stash, or revert these before releasing.`,
-    );
-  }
-  return { hasChanges: statusPaths.length > 0 };
-}
-
-async function generateUnifiedDiff(before: string, after: string, label: string, cwd: string): Promise<string> {
+async function generateUnifiedDiff(
+  before: string,
+  after: string,
+  label: string,
+  cwd: string,
+): Promise<string> {
   const tmpDir = mkdtempSync(join(tmpdir(), "rd-release-diff-"));
   const beforeFile = join(tmpDir, `a-${label}`);
   const afterFile = join(tmpDir, `b-${label}`);
@@ -311,28 +316,36 @@ function formatValidateSummary(validateOutput: string): string {
   return `pnpm validate passed. Output (last 40 lines):\n\n${tailLines(validateOutput, 40)}`;
 }
 
-function formatPlan(version: string, hasChanges: boolean): string {
-  const lines: string[] = ["This will:"];
-  if (hasChanges) {
-    lines.push(`  git add ${RELEASE_FILES.join(" ")}`);
-    lines.push(`  git commit -m "Release v${version}"`);
-  } else {
-    lines.push(`  # no pre-existing changes to commit`);
+async function reviewedHead(cwd: string): Promise<string> {
+  const head = await cleanHead(cwd);
+  if ((await run("git branch --show-current", cwd)).stdout.trim() !== "main")
+    throw new Error("Tag from main only.");
+  for (const flag of ["", "--push"]) {
+    const url = (await run(`git remote get-url ${flag} --all origin`, cwd)).stdout.trim();
+    if (
+      ![REPO_URL, `${REPO_URL}.git`, `git@github.com:${REPO_OWNER}/${REPO_NAME}.git`].includes(url)
+    )
+      throw new Error("Unexpected origin URL.");
   }
-  lines.push(`  git tag -a v${version} -m "Release v${version}"`);
-  lines.push(`  git push origin main v${version}  (triggers .github/workflows/release.yml -> npm publish + GitHub release)`);
-  lines.push("");
-  lines.push(`After push, watch: ${WORKFLOW_RUN_URL}?query=tag%3Av${version}`);
-  return lines.join("\n");
+  const remote = (await run("git ls-remote --exit-code origin refs/heads/main", cwd)).stdout.trim();
+  if (remote !== `${head}\trefs/heads/main`) throw new Error("HEAD is not the remote main tip.");
+  return head;
 }
 
 export default function releaseExtension(pi: ExtensionAPI): void {
   pi.registerCommand("release", {
-    description: "Validate, tag, and push a release for the raindrop-cli package",
+    description:
+      "Prepare a local version bump, or /release tag VERSION on reviewed main (local tag only)",
     getArgumentCompletions: (prefix: string): AutocompleteItem[] | null => {
       const trimmed = prefix.trim();
       // Suggest the --yes flag when the user is typing a flag.
-      if (trimmed === "" || trimmed === "-" || trimmed === "--" || trimmed === "-y" || trimmed.startsWith("--y")) {
+      if (
+        trimmed === "" ||
+        trimmed === "-" ||
+        trimmed === "--" ||
+        trimmed === "-y" ||
+        trimmed.startsWith("--y")
+      ) {
         return [{ value: "--yes", label: "Skip all confirmations" }];
       }
       // Otherwise suggest the next patch version.
@@ -358,8 +371,31 @@ export default function releaseExtension(pi: ExtensionAPI): void {
       let snapshots: FileSnapshot[] | undefined;
       try {
         const cwd = process.cwd();
-        const { version: requestedVersion, yes } = parseArgs(args);
+        const tagging = /^tag(?:\s|$)/.test(args.trim());
+        const { version: requestedVersion, yes } = parseArgs(tagging ? args.trim().slice(3) : args);
+        const start = await cleanHead(cwd);
         const state = readCurrentState(cwd);
+        if (state.packageName !== "@mocito/raindrop-cli") throw new Error("Unexpected package.");
+        if (tagging) {
+          if (requestedVersion !== state.currentVersion)
+            throw new Error("Specify the exact package version: /release tag VERSION");
+          const tag = `v${requestedVersion}`;
+          if ((await reviewedHead(cwd)) !== start) throw new Error("HEAD changed.");
+          await run("pnpm validate", cwd);
+          if (!yes && !(await ctx.ui.confirm("Create local tag?", `${tag} at ${start}. No push.`)))
+            return;
+          if ((await reviewedHead(cwd)) !== start)
+            throw new Error("HEAD changed during validation.");
+          await run(
+            `git tag -a ${shellQuote(tag)} ${start} -m ${shellQuote(`Release ${tag}`)}`,
+            cwd,
+          );
+          ctx.ui.notify(
+            `Created ${tag} locally at ${start}. Review checks before pushing only the tag.`,
+            "info",
+          );
+          return;
+        }
 
         // === Resolve the target version ===
         let version = requestedVersion;
@@ -379,31 +415,20 @@ export default function releaseExtension(pi: ExtensionAPI): void {
               return;
             }
             if (!isSemver(trimmed)) {
-              throw new Error(`Invalid semver version: ${trimmed}. Expected format: X.Y.Z (optionally with -prerelease or +build).`);
+              throw new Error(
+                `Invalid semver version: ${trimmed}. Expected format: X.Y.Z (optionally with -prerelease or +build).`,
+              );
             }
             version = trimmed;
           }
         }
 
-        // === Snapshot before any mutation ===
-        snapshots = snapshotFiles([
-          join(cwd, "package.json"),
-          state.changelogPath,
-          ...RELEASE_FILES.map((file) => join(cwd, file)),
-        ]);
-
-        // === Pre-flight checks (no mutation yet) ===
-        const branch = (await run("git branch --show-current", cwd)).stdout.trim();
-        if (branch !== "main") {
-          throw new Error(`Releases must be run from main. Current branch: ${branch || "detached HEAD"}`);
-        }
+        if (version === state.currentVersion) throw new Error("Choose a new version.");
         const tag = `v${version}`;
         const existingTag = (await run(`git tag --list ${shellQuote(tag)}`, cwd)).stdout.trim();
         if (existingTag) {
           throw new Error(`Tag already exists: ${tag}`);
         }
-        const statusOutput = (await run("git status --short", cwd)).stdout;
-        const { hasChanges } = ensureCleanForRelease(parseGitStatus(statusOutput));
 
         // === Step 1: Propose & review ===
         const today = new Date().toISOString().slice(0, 10);
@@ -439,10 +464,7 @@ export default function releaseExtension(pi: ExtensionAPI): void {
             `--- package.json ---\n${pkgDiff}\n\n--- CHANGELOG.md ---\n${clDiff}`,
             DIFF_LINE_LIMIT,
           );
-          const confirmed = await ctx.ui.confirm(
-            "Apply these changes?",
-            `${diffText}\n\nApply?`,
-          );
+          const confirmed = await ctx.ui.confirm("Apply these changes?", `${diffText}\n\nApply?`);
           if (!confirmed) {
             ctx.ui.notify("Release cancelled.", "info");
             return;
@@ -450,6 +472,8 @@ export default function releaseExtension(pi: ExtensionAPI): void {
         }
 
         // === Step 2: Apply & validate ===
+        if ((await cleanHead(cwd)) !== start) throw new Error("HEAD changed during preparation.");
+        snapshots = snapshotFiles(RELEASE_FILES.map((file) => join(cwd, file)));
         applyRelease(cwd, state, version, editedSection);
         await run("pnpm codegen", cwd);
         const validateResult = await runTolerant("pnpm validate", cwd);
@@ -461,35 +485,18 @@ export default function releaseExtension(pi: ExtensionAPI): void {
         }
 
         if (!yes) {
-          const summary = `${formatValidateSummary(validateResult.stdout + validateResult.stderr)}\n\nFiles that will be committed:\n${RELEASE_FILES.map((f) => `  - ${f}`).join("\n")}\n\nContinue to commit, tag, and push?`;
-          const confirmed = await ctx.ui.confirm("Everything green. Continue?", summary);
+          const diff = (await run("git diff --no-color", cwd)).stdout;
+          const summary = `${formatValidateSummary(validateResult.stdout + validateResult.stderr)}\n\n${diff}`;
+          const confirmed = await ctx.ui.confirm("Keep these local changes for review?", summary);
           if (!confirmed) {
             if (snapshots) restoreFiles(snapshots);
             ctx.ui.notify("Release cancelled; files restored.", "info");
             return;
           }
         }
-
-        // === Step 3: Commit, tag, push ===
-        if (!yes) {
-          const plan = formatPlan(version, hasChanges);
-          const confirmed = await ctx.ui.confirm("Commit, tag, and push?", `${plan}\n\nProceed?`);
-          if (!confirmed) {
-            if (snapshots) restoreFiles(snapshots);
-            ctx.ui.notify("Release cancelled; files restored.", "info");
-            return;
-          }
-        }
-
-        if (hasChanges) {
-          await run(`git add ${RELEASE_FILES.join(" ")}`, cwd);
-          await run(`git commit -m ${shellQuote(`Release v${version}`)}`, cwd);
-        }
-        await run(`git tag -a ${shellQuote(tag)} -m ${shellQuote(`Release v${version}`)}`, cwd);
-        await run(`git push origin main ${shellQuote(tag)}`, cwd);
 
         ctx.ui.notify(
-          `Released v${version}. Watch the publish at ${WORKFLOW_RUN_URL}?query=tag%3Av${version}`,
+          `Prepared ${tag} locally. Submit the full diff for review. After merge and CI, run /release tag ${version} on clean main.`,
           "info",
         );
       } catch (error) {

@@ -4,8 +4,18 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { runCli } from "./helpers/run-cli.js";
 import { createMockServer } from "./helpers/mock-server.js";
+import { postWebhook } from "../src/core/webhook.js";
 
 describe("webhook SSRF protection", () => {
+  it.each(["[::1]", "[::ffff:127.0.0.1]", "[::ffff:7f00:1]", "[fd00::1]"])(
+    "blocks private IPv6 destinations: %s",
+    async (host) => {
+      await expect(postWebhook(`http://${host}/hook`, {})).rejects.toMatchObject({
+        code: "private_webhook_blocked",
+      });
+    },
+  );
+
   it("blocks loopback webhook URL by default", async () => {
     const mock = await createMockServer();
     const dir = await mkdtemp(join(tmpdir(), "rd-ssrf-"));
@@ -132,14 +142,16 @@ describe("webhook SSRF protection", () => {
           "0",
           "csv",
           "--deliver",
-          `webhook:${webhookMock.url}/hook`,
+          `webhook:${webhookMock.url}/hook?key=private-value`,
           "--allow-private-webhook",
         ],
         { env: { RAINDROP_ACCESS_TOKEN: "test" }, configDir: dir },
       );
       expect(result.code).toBe(0);
       const parsed = JSON.parse(result.stdout);
-      expect(parsed.delivered_to).toBe(`webhook:${webhookMock.url}/hook`);
+      expect(parsed.delivered_to).toBe(`webhook:${webhookMock.url}`);
+      expect(result.stdout).not.toContain("private-value");
+      expect(webhookMock.requests[0]?.url).toBe("/hook?key=private-value");
     } finally {
       await apiMock.close();
       await webhookMock.close();
