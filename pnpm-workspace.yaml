@@ -14,3 +14,5 @@ strictDepBuilds: false
 # esbuild advisories (Deno RCE + Windows dev-server file read).
 overrides:
   esbuild@<0.28.1: 0.28.1
+  # The maintainer-only Pi extension pins an older minimatch.
+  minimatch@>=11.0.0 <11.0.10: ^11.0.10
