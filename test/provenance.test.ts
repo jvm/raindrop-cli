@@ -67,6 +67,10 @@ function registry(change = "") {
 it("binds the signature verifier to the exact release workflow identity and issuer", async () => {
   registry();
   await expect(verifyRelease(artifact, commit)).resolves.toBe(tarball);
+  expect(globalThis.fetch).toHaveBeenCalledWith(
+    `https://registry.npmjs.org/-/npm/v1/attestations/@mocito%2fraindrop-cli@${pkg.version}`,
+    expect.objectContaining({ redirect: "error" }),
+  );
   const options = verify.mock.calls[0]?.[1];
   expect(options).toMatchObject({
     certificateIssuer: "https://token.actions.githubusercontent.com",

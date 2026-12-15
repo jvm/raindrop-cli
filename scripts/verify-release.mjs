@@ -38,7 +38,7 @@ export async function verifyRelease(tarball, commit) {
     hash.update(chunk);
   }
   assert(hash.digest().equals(digest), "Registry tarball mismatch");
-  const name = pkg.name.replace("/", "%2f");
+  const name = pkg.name.replaceAll("/", "%2f");
   const { attestations } = await (
     await registryResponse(`${registry}/-/npm/v1/attestations/${name}@${pkg.version}`)
   ).json();
@@ -62,7 +62,7 @@ export async function verifyRelease(tarball, commit) {
   assert(
     statement.subject.some(
       (s) =>
-        s.name === `pkg:npm/${pkg.name.replace("@", "%40")}@${pkg.version}` &&
+        s.name === `pkg:npm/${pkg.name.replaceAll("@", "%40")}@${pkg.version}` &&
         s.digest.sha512 === digest.toString("hex"),
     ),
     "Provenance artifact mismatch",
