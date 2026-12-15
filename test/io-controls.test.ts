@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { LookupAddress } from "node:dns";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -5,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readResponse } from "../src/core/body.js";
 import { ApiClient, requestUrl } from "../src/core/client.js";
+import { CLIError } from "../src/core/errors.js";
 import { renderPages } from "../src/core/pages.js";
 import { postWebhook, publicLookup } from "../src/core/webhook.js";
 
@@ -60,6 +62,89 @@ function download(body: ReadableStream<Uint8Array> | string, force = false) {
     force,
   });
 }
+
+function cacheDownload() {
+  vi.stubEnv("RAINDROP_ACCESS_TOKEN", randomUUID());
+  return new ApiClient().request({
+    method: "GET",
+    path: "/raindrop/123/cache",
+    operationName: "bookmark.download",
+    outputFile: join(dir, "cache"),
+  });
+}
+
+it.each(["s3.amazonaws.com", "copies.s3.eu-west-1.amazonaws.com", "s3-us-west-2.amazonaws.com"])(
+  "downloads a permanent copy from %s with a fresh, credential-free request",
+  async (host) => {
+    const location = `https://${host}/archive/copy?part=a%2Bb&version=2`;
+    const first = new Response("redirect", { status: 307, headers: { location } });
+    const requests: { url: string; init: RequestInit }[] = [];
+    vi.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+      requests.push({ url: url.href, init });
+      return requests.length === 1 ? first : new Response("saved");
+    });
+    await expect(cacheDownload()).resolves.toMatchObject({ bytes: 5 });
+    expect(await readFile(join(dir, "cache"), "utf8")).toBe("saved");
+    expect(first.bodyUsed).toBe(true);
+    expect(requests.length).toBe(2);
+    const [api, copy] = requests;
+    expect(api?.init.redirect).toBe("manual");
+    expect(new Headers(api?.init.headers).has("authorization")).toBe(true);
+    expect(copy?.url).toBe(location);
+    expect(copy?.init.method).toBe("GET");
+    expect(copy?.init.redirect).toBe("error");
+    expect(copy?.init.credentials).toBe("omit");
+    expect(copy?.init.referrerPolicy).toBe("no-referrer");
+    expect([...new Headers(copy?.init.headers).keys()]).toEqual([]);
+    expect(copy?.init.signal).toBeInstanceOf(AbortSignal);
+    expect(copy?.init.signal).toBe(api?.init.signal);
+  },
+);
+
+it.each([
+  [302, "https://s3.amazonaws.com/file"],
+  [307, ""],
+  [307, "/file"],
+  [307, "http://s3.amazonaws.com/file"],
+  [307, "https://s3.amazonaws.com.invalid/file"],
+  [307, "https://not-s3.amazonaws.com/file"],
+  [307, "https://s3-website-us-east-1.amazonaws.com/file"],
+  [307, "https://user@s3.amazonaws.com/file"],
+  [307, "https://s3.amazonaws.com:8443/file"],
+  [307, "https://s3.amazonaws.com/file#fragment"],
+  [307, "https://127.0.0.1/file"],
+  [307, "https://[::1]/file"],
+] as const)("blocks unexpected permanent copy redirects (%i, %s)", async (status, location) => {
+  let calls = 0;
+  vi.stubGlobal("fetch", async () => {
+    calls++;
+    return new Response(null, { status, headers: { location } });
+  });
+  await expect(cacheDownload()).rejects.toMatchObject({ code: "download_redirect_blocked" });
+  expect(calls).toBe(1);
+  expect(await readdir(dir)).toEqual([]);
+});
+
+it.each([307, 401, 503, "network", "stream"] as const)(
+  "does not retry, follow redirects or report signed URLs on a failed S3 request (%s)",
+  async (failure) => {
+    const location = `https://s3.amazonaws.com/archive/copy?signature=${randomUUID()}`;
+    let calls = 0;
+    vi.stubGlobal("fetch", async () => {
+      if (++calls === 1) return new Response(null, { status: 307, headers: { location } });
+      if (failure === "network") throw new Error(location);
+      if (failure === "stream")
+        return new Response(new ReadableStream({ start: (c) => c.error(new Error(location)) }));
+      return Response.json({ location }, { status: failure, headers: { location } });
+    });
+    const error = await cacheDownload().catch((e: unknown) => e);
+    if (!(error instanceof CLIError)) throw new Error("Expected a structured download error");
+    expect(error.code).toBe("download_failed");
+    expect(JSON.stringify(error.envelope()).includes(location)).toBe(false);
+    expect(calls).toBe(2);
+    expect(await readdir(dir)).toEqual([]);
+  },
+);
 
 it("preserves a file that appears during streaming unless overwrite is explicit", async () => {
   let writer: ReadableStreamDefaultController<Uint8Array>;

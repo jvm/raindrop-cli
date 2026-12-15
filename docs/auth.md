@@ -42,7 +42,9 @@ RAINDROP_ACCESS_TOKEN=... raindrop user get
 
 ## HTTP safety
 
-Use HTTPS for the API, authorization, token and webhook URLs. HTTP is accepted only for `127.0.0.1`, `[::1]` and `localhost` (mapped to IPv4 loopback). A local webhook also requires `--allow-private-webhook`. This option does not permit plaintext on a LAN. API, token and webhook requests do not follow redirects. Use the final endpoint.
+Use HTTPS for the API, authorization, token and webhook URLs. HTTP is accepted only for `127.0.0.1`, `[::1]` and `localhost` (mapped to IPv4 loopback). A local webhook also requires `--allow-private-webhook`. This option does not permit plaintext on a LAN. Use the final endpoint: API, token and webhook requests reject redirects by default.
+
+The only exception is `bookmark download --variant cache`. For a [permanent copy](https://developer.raindrop.io/v1/raindrops/single#get-permanent-copy), the CLI accepts one HTTP 307 redirect to an HTTPS Amazon S3 REST endpoint. The second request shares the original timeout, sends no Raindrop credentials and rejects further redirects.
 
 The configured API origin is trusted, including an explicit `--base-url`. Only override it for a server you control. A raw request to another origin requires both `--absolute-url` and `--no-auth`. The latter skips credential lookup, refresh and authentication. Never put secrets in URLs. Debug logs include the method, origin and operation but not paths or queries.
 

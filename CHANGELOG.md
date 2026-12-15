@@ -7,7 +7,7 @@ This project aims to follow [Semantic Versioning](https://semver.org/). Breaking
 ## [Unreleased]
 
 - **Breaking:** require `--force` for `jobs prune`, `collection merge`, `tag merge`, `bookmark bulk-create` and `bookmark bulk-update`. Preview with `--dry-run`.
-- Require HTTPS outside loopback, reject request redirects and check webhook addresses at connection time. Refuse to overwrite a file created during download without `--force`.
+- Require HTTPS outside loopback and check webhook addresses at connection time. Block redirects except for one HTTP 307 to HTTPS Amazon S3 when downloading a permanent copy, without forwarding Raindrop credentials. Refuse to overwrite a file created during download without `--force`.
 - Bind automatic OAuth login to a short-lived callback state, support `--manual-code-stdin`, and reject stale token refreshes. Check credential ownership and permissions before use.
 - Limit buffered requests and responses to 16 MiB, paginated results to 1,000 pages or 64 MiB, and imports to 10,000 bookmarks and 32 folder levels.
 - Correct tag renames and display, duplicate detection, highlight changes, opaque backup IDs, binary ZIP delivery, HTML uploads and rate-limit waits.

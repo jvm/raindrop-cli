@@ -94,7 +94,7 @@ export class ApiClient {
     const retries =
       options.method === "GET" && options.retryable !== false ? runtime.max_retries : 0;
     for (let attempt = 0; ; attempt++) {
-      const init = buildRequestInit(options.method, headers, body, timeout);
+      const init = buildRequestInit(options, headers, body, timeout);
       if (this.globalOptions.debug)
         process.stderr.write(
           `${JSON.stringify({ debug: { method: options.method, origin: url.origin, operation: options.operationName } })}\n`,
@@ -105,15 +105,12 @@ export class ApiClient {
         if (refreshed) {
           await response.body?.cancel();
           authorize(headers, refreshed);
-          return await this.handleResponse(
-            await fetch(url, buildRequestInit(options.method, headers, body, timeout)),
-            options,
-            refreshed,
-          );
+          const retry = buildRequestInit(options, headers, body, timeout);
+          return await this.handleResponse(await fetch(url, retry), options, retry, refreshed);
         }
       }
       if (!(response.status === 429 || response.status >= 500) || attempt >= retries) {
-        return await this.handleResponse(response, options, credential);
+        return await this.handleResponse(response, options, init, credential);
       }
       await response.body?.cancel();
       await delay(backoffMs(attempt, response));
@@ -123,8 +120,25 @@ export class ApiClient {
   private async handleResponse(
     response: Response,
     options: ApiOptions,
+    init: ReturnType<typeof buildRequestInit>,
     credential?: string,
   ): Promise<unknown> {
+    if (
+      init.redirect === "manual" &&
+      options.outputFile &&
+      response.status >= 300 &&
+      response.status < 400
+    ) {
+      await response.body?.cancel();
+      const target = URL.parse(response.headers.get("location") ?? "");
+      if (response.status !== 307 || !target || !isS3Endpoint(target)) {
+        throw new CLIError({
+          code: "download_redirect_blocked",
+          message: "Expected a permanent copy redirect to an HTTPS S3 endpoint",
+        });
+      }
+      return await downloadCache(target, init.signal, options.outputFile, Boolean(options.force));
+    }
     if (!response.ok) throw await errorFromResponse(response, options.operationName, credential);
     if (options.outputFile)
       return await writeDownload(response, options.outputFile, Boolean(options.force));
@@ -139,6 +153,46 @@ export class ApiClient {
     const firstChar = text.trimStart()[0];
     if (firstChar === "{" || firstChar === "[") return JSON.parse(text) as unknown;
     return { result: true, body: text };
+  }
+}
+
+function isS3Endpoint(url: URL): boolean {
+  if (url.protocol !== "https:" || url.port || url.username || url.password || url.hash)
+    return false;
+  // S3 REST endpoints use either /bucket/key or bucket.s3[.region]/key.
+  const isService = (host: string) =>
+    host === "s3.amazonaws.com" || /^s3[.-][a-z]{2}-[a-z]+-\d+\.amazonaws\.com$/.test(host);
+  const [bucket, ...service] = url.hostname.split(".");
+  return (
+    isService(url.hostname) ||
+    (/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket ?? "") && isService(service.join(".")))
+  );
+}
+
+async function downloadCache(target: URL, signal: AbortSignal, output: string, force: boolean) {
+  // Share the attempt deadline, but never forward API headers or enter the API retry/refresh loop.
+  try {
+    const response = await fetch(target, {
+      method: "GET",
+      signal,
+      redirect: "error",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new CLIError({
+        code: "download_failed",
+        message: `Permanent copy download failed with HTTP ${response.status}`,
+        status: response.status,
+      });
+    }
+    return await writeDownload(response, output, force);
+  } catch (error) {
+    // Transport errors and S3 error documents can include the signed URL.
+    if (error instanceof CLIError) throw error;
+    signal.throwIfAborted();
+    throw new CLIError({ code: "download_failed", message: "Permanent copy download failed" });
   }
 }
 
@@ -283,16 +337,21 @@ export function delay(ms: number): Promise<void> {
 }
 
 function buildRequestInit(
-  method: HttpMethod,
+  options: ApiOptions,
   headers: Headers,
   body: BodyInit | undefined,
   timeout: number,
-): RequestInit {
+) {
+  const cacheDownload =
+    options.method === "GET" &&
+    options.operationName === "bookmark.download" &&
+    options.outputFile &&
+    /^\/raindrop\/\d+\/cache$/.test(options.path);
   return {
-    method,
+    method: options.method,
     headers,
     signal: AbortSignal.timeout(timeout),
-    redirect: "error",
+    redirect: cacheDownload ? "manual" : "error",
     ...(body === undefined ? {} : { body }),
-  };
+  } satisfies RequestInit;
 }

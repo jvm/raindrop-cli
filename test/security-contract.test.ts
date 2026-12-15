@@ -59,7 +59,7 @@ it.each([
   expect(server.requests.length).toBe(0);
 });
 
-it("rejects deep imports before remote checks and never follows API redirects", async () => {
+it("rejects deep imports before remote checks and blocks ordinary API redirects", async () => {
   let items: unknown[] = [];
   for (let n = 0; n < 34; n++) items = [{ folders: items }];
   const imported = await run([
@@ -82,6 +82,37 @@ it("rejects deep imports before remote checks and never follows API redirects", 
   const result = await run(["--base-url", server.url, "user", "get"]);
   expect(result.code).not.toBe(0);
   expect(server.requests.map((r) => r.url)).toEqual(["/user"]);
+});
+
+it("only enables manual redirect handling for the bookmark cache variant", async () => {
+  for (const variant of ["cover", "cache"]) {
+    const path = `/raindrop/123${variant === "cache" ? "/cache" : "?redirect=cover"}`;
+    server.addRoute({
+      method: "GET",
+      path,
+      status: 307,
+      headers: { location: `${server.url}/other` },
+    });
+    const result = await run([
+      "--base-url",
+      server.url,
+      "bookmark",
+      "download",
+      "123",
+      "--variant",
+      variant,
+      "--output",
+      join(dir, variant),
+    ]);
+    expect(result.code).not.toBe(0);
+    expect(JSON.parse(result.stderr).error.code === "download_redirect_blocked").toBe(
+      variant === "cache",
+    );
+  }
+  expect(server.requests.map((r) => r.url)).toEqual([
+    "/raindrop/123?redirect=cover",
+    "/raindrop/123/cache",
+  ]);
 });
 
 it("blocks cross-origin credentials and honors --no-auth with an ambient token", async () => {
