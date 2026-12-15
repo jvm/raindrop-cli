@@ -7,57 +7,105 @@ export function completionScript(program: Command, shell: string): string {
   const commands = [...walkCommands(program)];
   const flags = (cmd: Command) => cmd.options.flatMap((o) => (o.long ? [o.long] : []));
   const global = [...flags(program), "--help"];
-  const entries = commands.flatMap((cmd) =>
-    commandPaths(cmd).map((path) => ({
-      path: path.replaceAll(".", " "),
-      words: [
-        ...cmd.commands.flatMap((c) => [c.name(), ...c.aliases()]),
-        ...new Set([...flags(cmd), ...global]),
-      ].join(" "),
-    })),
-  );
+  // Match exact (command, token) pairs. Values that look like subcommands
+  // must be consumed, and the same flag can have different arity by command.
+  const transitions = new Map<string, string>();
+  const valueFlags = (cmd: Command) =>
+    cmd.options
+      .filter((opt) => opt.required)
+      .flatMap((opt) => [opt.long, opt.short])
+      .filter((flag): flag is string => !!flag);
+  const globalValues = valueFlags(program);
+  const entries = commands.flatMap((cmd) => {
+    const children = cmd.commands.flatMap((c) => [c.name(), ...c.aliases()]);
+    const words = [...children, ...new Set([...flags(cmd), ...global])].join(" ");
+    const values = cmd === program ? [] : valueFlags(cmd);
+    return commandPaths(cmd).map((id) => {
+      const path = id.replaceAll(".", " ");
+      for (const child of children)
+        transitions.set(`${path}:${child}`, path ? `${path} ${child}` : child);
+      for (const flag of values) transitions.set(`${path}:${flag}`, "");
+      return { path, words };
+    });
+  });
+  const steps = [...transitions];
   if (shell === "fish") {
-    return entries
-      .map(({ path, words }) => {
-        const count = path ? path.split(" ").length : 0;
-        const condition = count
-          ? `test (string join " " (commandline -opc)[2..${count + 1}]) = "${path}"; and test (count (commandline -opc)) -eq ${count + 1}`
-          : "test (count (commandline -opc)) -eq 1";
-        return `complete -c raindrop -f -n '${condition}' -a '${words}'`;
-      })
-      .join("\n");
+    return `function __raindrop_complete
+  set -l cmd ''
+  set -l pending 0
+  for word in (commandline -opc)[2..-1]
+    if test $pending = 1
+      set pending 0
+      continue
+    end
+    test "$word" = --; and return
+    if contains -- "$word" ${globalValues.join(" ")}
+      set pending 1
+      continue
+    end
+    switch "$cmd:$word"
+${steps.map(([key, next]) => `      case '${key}'\n        set ${next ? `cmd '${next}'` : "pending 1"}`).join("\n")}
+    end
+  end
+  test $pending = 0; or return
+  switch "$cmd"
+${entries.map(({ path, words }) => `    case '${path}'\n      string split ' ' -- '${words}'`).join("\n")}
+  end
+end
+complete -c raindrop -f -a '(__raindrop_complete)'`;
   }
   if (shell === "powershell") {
     return `Register-ArgumentCompleter -Native -CommandName raindrop -ScriptBlock {
   param($wordToComplete, $commandAst, $cursorPosition)
   $parts = @($commandAst.CommandElements | Select-Object -Skip 1 | Where-Object { $_.Extent.EndOffset -le ($cursorPosition - $wordToComplete.Length) })
-  $path = ($parts | ForEach-Object { $_.Extent.Text }) -join ' '
-  $choices = switch ($path) {
+  $cmd = ''
+  $pending = $false
+  foreach ($part in $parts) {
+    if ($pending) { $pending = $false; continue }
+    if ($part.Extent.Text -eq '--') { return }
+    if ($part.Extent.Text -cin '${globalValues.join("', '")}') { $pending = $true; continue }
+    switch -CaseSensitive ($cmd + ':' + $part.Extent.Text) {
+${steps.map(([key, next]) => `      '${key}' { ${next ? `$cmd = '${next}'` : "$pending = $true"} }`).join("\n")}
+    }
+  }
+  if ($pending) { return }
+  $choices = switch ($cmd) {
 ${entries.map(({ path, words }) => `    '${path}' { '${words}' }`).join("\n")}
   }
   if ($choices) { $choices.Split(' ') | Where-Object { $_.StartsWith($wordToComplete) } }
 }`;
   }
-  const cases = entries
-    .map(({ path, words }) => `    '${path}') candidates='${words}' ;;`)
-    .join("\n");
+  const tokens =
+    shell === "zsh" ? '"${words[@]:1:$((CURRENT-2))}"' : '"${COMP_WORDS[@]:1:COMP_CWORD-1}"';
+  const lookup = `  local cmd="" candidates="" word pending=0
+  for word in ${tokens}; do
+    if (( pending )); then
+      ${shell === "bash" ? '[[ "$word" == "=" ]] && continue\n      ' : ""}pending=0
+      continue
+    fi
+    [[ "$word" == "--" ]] && return
+    case "$word" in
+      ${globalValues.join("|")}) pending=1; continue ;;
+    esac
+    case "$cmd:$word" in
+${steps.map(([key, next]) => `      '${key}') ${next ? `cmd='${next}'` : "pending=1"} ;;`).join("\n")}
+    esac
+  done
+  (( pending )) && return
+  case "$cmd" in
+${entries.map(({ path, words }) => `    '${path}') candidates='${words}' ;;`).join("\n")}
+  esac`;
   if (shell === "zsh")
     return `#compdef raindrop
 _raindrop_complete() {
-  local path="" candidates=""
-  if (( CURRENT > 2 )); then path="\${(j: :)words[2,CURRENT-1]}"; fi
-  case "$path" in
-${cases}
-  esac
+${lookup}
   compadd -- \${=candidates}
 }
 compdef _raindrop_complete raindrop`;
   return `_raindrop_complete() {
-  local path="\${COMP_WORDS[*]:1:COMP_CWORD-1}" candidates="" match
-  case "$path" in
-${cases}
-  esac
+  local match
   COMPREPLY=()
+${lookup}
   while IFS= read -r match; do COMPREPLY+=("$match"); done < <(compgen -W "$candidates" -- "\${COMP_WORDS[COMP_CWORD]}")
 }
 complete -F _raindrop_complete raindrop`;
