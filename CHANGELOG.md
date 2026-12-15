@@ -6,6 +6,8 @@ This project aims to follow [Semantic Versioning](https://semver.org/). Breaking
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-15
+
 - **Breaking:** require `--force` for `jobs prune`, `collection merge`, `tag merge`, `bookmark bulk-create` and `bookmark bulk-update`. Preview with `--dry-run`.
 - Require HTTPS outside loopback and check webhook addresses at connection time. Block redirects except for one HTTP 307 to HTTPS Amazon S3 when downloading a permanent copy, without forwarding Raindrop credentials. Refuse to overwrite a file created during download without `--force`.
 - Bind automatic OAuth login to a short-lived callback state, support `--manual-code-stdin`, and reject stale token refreshes. Check credential ownership and permissions before use.
@@ -85,7 +87,8 @@ This project aims to follow [Semantic Versioning](https://semver.org/). Breaking
 - Safety guard requiring `--force` for destructive operations.
 - Mock-based test suite and CI workflows.
 
-[Unreleased]: https://github.com/jvm/raindrop-cli/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/jvm/raindrop-cli/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/jvm/raindrop-cli/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/jvm/raindrop-cli/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/jvm/raindrop-cli/compare/v0.2.1...v0.2.3
 [0.2.1]: https://github.com/jvm/raindrop-cli/compare/v0.2.0...v0.2.1
