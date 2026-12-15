@@ -1,30 +1,62 @@
-import { lookup } from "node:dns/promises";
+import { lookup } from "node:dns";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { secureUrl } from "./transport.js";
 import { isIP } from "node:net";
 import { CLIError, ExitCode } from "./errors.js";
 
 export async function postWebhook(
   endpoint: string,
   payload: unknown,
-  options: { allowPrivate?: boolean } = {},
+  options: { allowPrivate?: boolean; timeout?: number } = {},
 ): Promise<Record<string, unknown>> {
-  const url = new URL(endpoint);
-  if (url.protocol !== "https:" && url.protocol !== "http:") {
+  const url = URL.parse(endpoint);
+  if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.password) {
     throw new CLIError({
       code: "invalid_webhook_url",
-      message: "Webhook endpoint must be http or https",
+      message: "Webhook endpoint must be HTTP(S) without embedded credentials",
       exitCode: ExitCode.Usage,
     });
   }
-  await assertPublicWebhookHost(url, Boolean(options.allowPrivate));
-  const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-  const response = await fetch(url, {
-    method: "POST",
-    redirect: "manual",
-    headers: {
-      "Content-Type": typeof payload === "string" ? "text/plain" : "application/json",
+  const hostname = url.hostname.replace(/^\[|\]$/g, "");
+  if (
+    !options.allowPrivate &&
+    (hostname === "localhost" || hostname === "ip6-localhost" || isPrivateIp(hostname))
+  )
+    throw blockedWebhookError(hostname);
+  const target = secureUrl(endpoint);
+  const body =
+    typeof payload === "string" || payload instanceof ArrayBuffer
+      ? payload
+      : JSON.stringify(payload);
+  const send = target.protocol === "https:" ? httpsRequest : httpRequest;
+  const response = await new Promise<{ status: number; contentType?: string | undefined }>(
+    (resolve, reject) => {
+      const request = send(
+        target,
+        {
+          signal: AbortSignal.timeout(options.timeout ?? 30_000),
+          method: "POST",
+          agent: false,
+          ...(options.allowPrivate ? {} : { lookup: publicLookup }),
+          headers: {
+            "Content-Type":
+              payload instanceof ArrayBuffer
+                ? "application/zip"
+                : typeof payload === "string"
+                  ? "text/plain"
+                  : "application/json",
+          },
+        },
+        (res) => {
+          res.destroy();
+          resolve({ status: res.statusCode ?? 0, contentType: res.headers["content-type"] });
+        },
+      );
+      request.on("error", reject);
+      request.end(body instanceof ArrayBuffer ? new Uint8Array(body) : body);
     },
-    body,
-  });
+  );
   if (response.status >= 300 && response.status < 400) {
     throw new CLIError({
       code: "webhook_redirect_blocked",
@@ -34,7 +66,7 @@ export async function postWebhook(
       exitCode: ExitCode.Usage,
     });
   }
-  if (!response.ok)
+  if (response.status < 200 || response.status >= 300)
     throw new CLIError({
       code: "webhook_failed",
       message: `Webhook returned HTTP ${response.status}`,
@@ -43,38 +75,27 @@ export async function postWebhook(
     });
   return {
     status: response.status,
-    content_type: response.headers.get("content-type"),
+    content_type: response.contentType ?? null,
   };
 }
 
-async function assertPublicWebhookHost(url: URL, allowPrivate: boolean): Promise<void> {
-  if (allowPrivate) return;
-  const hostname = url.hostname;
-  if (!hostname)
-    throw new CLIError({
-      code: "invalid_webhook_url",
-      message: "Webhook URL has no hostname",
-      exitCode: ExitCode.Usage,
-    });
-  if (hostname === "localhost" || hostname === "ip6-localhost") throw blockedWebhookError(hostname);
-  const address = isIP(hostname) ? hostname : "";
-  if (address) {
-    if (isPrivateIp(address)) throw blockedWebhookError(address);
-    return;
-  }
-  try {
-    const resolved = await lookup(hostname, { all: true, verbatim: true });
-    const blocked = resolved.find((entry) => isPrivateIp(entry.address));
-    if (blocked) throw blockedWebhookError(blocked.address);
-  } catch (error) {
-    if (error instanceof CLIError) throw error;
-    throw new CLIError({
-      code: "webhook_resolve_failed",
-      message: `Could not resolve webhook host: ${hostname}`,
-      exitCode: ExitCode.Failure,
-    });
-  }
-}
+// Resolve at connection time. The socket receives only a checked address;
+// TLS still verifies the original hostname.
+export const publicLookup: import("node:net").LookupFunction = (hostname, options, callback) => {
+  lookup(hostname, { all: true, order: "ipv4first" }, (error, addresses) => {
+    if (error || !addresses[0])
+      return callback(
+        new CLIError({ code: "webhook_resolve_failed", message: "Could not resolve webhook host" }),
+        "",
+        0,
+      );
+    if (addresses.some(({ address }) => !isIP(address) || isPrivateIp(address)))
+      return callback(blockedWebhookError(hostname), "", 0);
+    if (options.all) return callback(null, addresses);
+    const { address, family } = addresses[0];
+    callback(null, address, family);
+  });
+};
 
 function blockedWebhookError(target: string): CLIError {
   return new CLIError({
@@ -94,7 +115,17 @@ export function isPrivateIp(ip: string): boolean {
 }
 
 function normalizeMappedIpv4(ip: string): string {
-  return ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+  if (isIP(ip) !== 6) return ip;
+  const canonical = new URL(`http://[${ip}]/`).hostname.slice(1, -1);
+  if (!canonical.startsWith("::ffff:")) return canonical;
+  const parts = canonical.slice(7).split(":");
+  if (parts.length !== 2) return canonical;
+  return parts
+    .flatMap((part) => {
+      const word = Number.parseInt(part, 16);
+      return [word >> 8, word & 255];
+    })
+    .join(".");
 }
 
 function isPrivateIpv4(ip: string): boolean {
@@ -118,15 +149,10 @@ function isPrivateIpv4(ip: string): boolean {
 function isPrivateIpv6(ip: string): boolean {
   const lower = ip.toLowerCase();
   return (
-    lower === "::" ||
-    lower === "::1" ||
-    lower.startsWith("fc") ||
-    lower.startsWith("fd") ||
-    lower.startsWith("fe8") ||
-    lower.startsWith("fe9") ||
-    lower.startsWith("fea") ||
-    lower.startsWith("feb") ||
-    lower.startsWith("ff") ||
+    !/^[23][0-9a-f]{3}:/.test(lower) ||
+    lower.startsWith("2002:") ||
+    lower.startsWith("2001:0:") ||
+    lower.startsWith("2001::") ||
     lower.startsWith("2001:db8:")
   );
 }

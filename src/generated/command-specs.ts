@@ -78,7 +78,7 @@ export const commandSpecs: CommandSpec[] = [
   },
   {
     name: "profile.delete",
-    summary: "Delete a named profile (requires --force)",
+    summary: "Delete profile defaults, keeping credentials and active selection (requires --force)",
     examples: ["raindrop profile delete work --force"],
   },
   {
@@ -129,7 +129,10 @@ export const commandSpecs: CommandSpec[] = [
   {
     name: "collection.update",
     summary: "Update a collection",
-    examples: ['raindrop collection update 123 --title "New Title" --public=false'],
+    examples: [
+      'raindrop collection update 123 --title "New Title" --public=false',
+      "raindrop collection update 123 --parent 42 --dry-run",
+    ],
   },
   {
     name: "collection.delete",
@@ -158,8 +161,8 @@ export const commandSpecs: CommandSpec[] = [
   },
   {
     name: "collection.merge",
-    summary: "Merge collections into a target",
-    examples: ["raindrop collection merge --to 123 456 789"],
+    summary: "Merge collections into a target (requires --force)",
+    examples: ["raindrop collection merge --to 123 456 789 --force"],
   },
   {
     name: "collection.clean-empty",
@@ -168,8 +171,11 @@ export const commandSpecs: CommandSpec[] = [
   },
   {
     name: "collection.empty-trash",
-    summary: "Permanently empty Trash (requires --force)",
-    examples: ["raindrop collection empty-trash --force"],
+    summary: "Permanently empty Trash (Deleted in Raindrop 7, requires --force)",
+    examples: [
+      "raindrop collection empty-trash --force",
+      "raindrop collection empty-deleted --dry-run",
+    ],
   },
   {
     name: "collection.cover.upload",
@@ -218,16 +224,35 @@ export const commandSpecs: CommandSpec[] = [
   },
   {
     name: "bookmark.list",
-    summary: "List one bounded page of bookmarks",
+    summary: "List bookmarks by page or fetch all remaining pages",
     examples: [
       "raindrop bookmark list --collection 0 --limit 50",
-      'raindrop bookmark list --collection 0 --sort -created --search "tag:api"',
+      "raindrop bookmark list --all --ndjson --fields _id,title,link",
+      'raindrop bookmark list --collection 0 --sort -created --search "#api"',
+      "raindrop bookmark list --collection 123 --nested",
+      "raindrop drop list --collection inbox",
+      "raindrop drops list --collection deleted",
     ],
   },
   {
     name: "bookmark.search",
-    summary: "Search bookmarks with a query",
-    examples: ['raindrop bookmark search "tag:api type:article" --collection 0'],
+    summary: "Search bookmarks with a query, filters, or both",
+    examples: [
+      'raindrop bookmark search "#api type:article" --collection 0',
+      'raindrop bookmark search "typescript" --tag development --tag "web tools"',
+      "raindrop bookmark search --untagged --updated-since 2026-01-01",
+      'raindrop bookmark search "learning a new language" --semantic',
+    ],
+  },
+  {
+    name: "bookmark.content",
+    summary: "Read full bookmark text and metadata via Raindrop MCP",
+    examples: ["raindrop bookmark content 123"],
+  },
+  {
+    name: "mcp.tools",
+    summary: "Discover supported read-only tools and their inputs on Raindrop MCP",
+    examples: ["raindrop mcp tools"],
   },
   {
     name: "bookmark.get",
@@ -241,6 +266,7 @@ export const commandSpecs: CommandSpec[] = [
       "raindrop bookmark add https://developer.raindrop.io --tag api --tag docs",
       "raindrop bookmark add https://example.com --collection 42 --important",
       "raindrop bookmark add https://example.com --allow-duplicate",
+      'raindrop bookmark add https://example.com --note "Follow up" --reminder 2027-06-01T10:00:00Z',
     ],
   },
   {
@@ -251,7 +277,10 @@ export const commandSpecs: CommandSpec[] = [
   {
     name: "bookmark.update",
     summary: "Update a bookmark",
-    examples: ['raindrop bookmark update 123 --title "New Title" --tag archived'],
+    examples: [
+      'raindrop bookmark update 123 --title "New Title" --tag archived',
+      'raindrop bookmark update 123 --excerpt "Reading list" --created 2026-01-15 --reminder off',
+    ],
   },
   {
     name: "bookmark.delete",
@@ -283,18 +312,62 @@ export const commandSpecs: CommandSpec[] = [
   },
   {
     name: "bookmark.bulk-create",
-    summary: "Create up to 100 bookmarks at once",
-    examples: ["raindrop bookmark bulk-create -d @bookmarks.json"],
+    summary: "Create up to 100 bookmarks at once (requires --force)",
+    examples: ["raindrop bookmark bulk-create -d @bookmarks.json --force"],
   },
   {
     name: "bookmark.bulk-update",
-    summary: "Update multiple bookmarks in a collection",
-    examples: ["raindrop bookmark bulk-update --collection 42 --ids 1,2,3 --tag archived"],
+    summary: "Update multiple bookmarks in a collection (requires --force)",
+    examples: [
+      "raindrop bookmark bulk-update --collection 42 --ids 1,2,3 --tag archived --force",
+      "raindrop bookmark bulk-update --collection 42 --ids 1,2 --to 99 --tag reading --dry-run",
+    ],
   },
   {
     name: "bookmark.bulk-delete",
     summary: "Delete multiple bookmarks (requires --force)",
     examples: ["raindrop bookmark bulk-delete --collection 42 --ids 1,2,3 --force"],
+  },
+  {
+    name: "library.check",
+    summary: "Report counts of broken, duplicate and untagged bookmarks",
+    examples: ["raindrop library check"],
+  },
+  {
+    name: "library.misplaced",
+    summary: "Find bookmarks that may belong in another collection via Raindrop MCP",
+    examples: ["raindrop library misplaced", "raindrop library misplaced --collection 42"],
+  },
+  {
+    name: "library.mistagged",
+    summary: "Find bookmarks with unsuitable tags via Raindrop MCP",
+    examples: ["raindrop library mistagged", "raindrop library mistagged --tag development"],
+  },
+  {
+    name: "library.duplicates",
+    summary: "List bookmarks Raindrop identified as duplicates",
+    examples: ["raindrop library duplicates --all --ndjson"],
+  },
+  {
+    name: "library.broken",
+    summary: "List links Raindrop marked as broken without visiting them",
+    examples: ["raindrop library broken --collection 42 --nested"],
+  },
+  {
+    name: "library.organize",
+    summary: "Preview suggested moves and tags without changing the library",
+    examples: [
+      "raindrop library organize --dry-run",
+      "raindrop library organize --collection 42 --limit 5",
+    ],
+  },
+  {
+    name: "library.apply",
+    summary: "Apply a reviewed organization plan after checking versions and scope",
+    examples: [
+      "raindrop library apply --data @plan.json --dry-run",
+      "raindrop library apply --data @plan.json --force",
+    ],
   },
   {
     name: "tag.list",
@@ -308,8 +381,8 @@ export const commandSpecs: CommandSpec[] = [
   },
   {
     name: "tag.merge",
-    summary: "Merge multiple tags into one",
-    examples: ["raindrop tag merge new-name old-a old-b --collection 0"],
+    summary: "Merge multiple tags into one (requires --force)",
+    examples: ["raindrop tag merge new-name old-a old-b --collection 0 --force"],
   },
   {
     name: "tag.delete",
@@ -326,6 +399,7 @@ export const commandSpecs: CommandSpec[] = [
     summary: "List highlights (all or by collection)",
     examples: [
       "raindrop highlight list --page 0 --limit 50",
+      "raindrop highlight list --all --fields _id,text --compact",
       "raindrop highlight list --collection 42",
     ],
   },
@@ -358,6 +432,14 @@ export const commandSpecs: CommandSpec[] = [
     name: "import.parse-file",
     summary: "Parse an HTML bookmark import file",
     examples: ["raindrop import parse-file --file bookmarks.html"],
+  },
+  {
+    name: "import.bookmarks",
+    summary: "Import HTML or JSON; even --dry-run uploads HTML and checks URLs remotely",
+    examples: [
+      "raindrop import bookmarks --collection 42 --file bookmarks.html --dry-run",
+      "raindrop import bookmarks --collection 42 --data @bookmarks.json",
+    ],
   },
   {
     name: "export.bookmarks",
@@ -394,8 +476,11 @@ export const commandSpecs: CommandSpec[] = [
   },
   {
     name: "jobs.prune",
-    summary: "Remove old job entries",
-    examples: ["raindrop jobs prune --older-than 30d"],
+    summary: "Remove old job entries (requires --force)",
+    examples: [
+      "raindrop jobs prune --older-than 30d --dry-run",
+      "raindrop jobs prune --older-than 30d --force",
+    ],
   },
   {
     name: "feedback",
@@ -432,6 +517,8 @@ export const commandSpecs: CommandSpec[] = [
     summary: "Raw API escape hatch",
     examples: [
       "raindrop api request GET /user",
+      "raindrop api request GET https://example.com/status --absolute-url --no-auth",
+      "raindrop api request DELETE /raindrop/123 --dry-run",
       "raindrop api request PUT /raindrop/123 -d '{\"important\":true}'",
     ],
   },

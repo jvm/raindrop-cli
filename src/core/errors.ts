@@ -77,28 +77,46 @@ export class CLIError extends Error {
   }
 }
 
-export function redact(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(redact);
+export function redactText(text: string, credential?: string): string {
+  const clean = text.replace(/Bearer\s+\S+/gi, "[redacted]");
+  return credential ? clean.replaceAll(credential, "[redacted]") : clean;
+}
+
+export function redact(value: unknown, credential?: string): unknown {
+  if (Array.isArray(value)) return value.map((item) => redact(item, credential));
   if (value && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [key, val] of Object.entries(value)) {
-      // Template-literal key access bypasses `detect-object-injection`,
-      // which only flags `obj[key]` when `key` is an Identifier.
-      if (/token|secret|password|authorization|client_secret/i.test(key))
-        out[`${key}`] = "[redacted]";
-      else out[`${key}`] = redact(val);
-    }
-    return out;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, val]) => [
+        key,
+        /token|secret|password|authorization|api[_-]?key|cookie/i.test(key)
+          ? "[redacted]"
+          : redact(val, credential),
+      ]),
+    );
   }
-  return value;
+  return typeof value === "string" ? redactText(value, credential) : value;
 }
 
 export function toCLIError(error: unknown): CLIError {
   if (error instanceof CLIError) return error;
   if (error instanceof Error) {
+    if (error.name === "TimeoutError" || error.name === "AbortError")
+      return new CLIError({
+        code: "request_timeout",
+        message: "HTTP request timed out",
+        hint: "Increase --request-timeout if needed. Check mutation status before retrying.",
+      });
+    if (error instanceof SyntaxError)
+      return new CLIError({ code: "invalid_json", message: "Invalid JSON input or response" });
+    if ("code" in error && error.code === "ERR_INVALID_URL")
+      return new CLIError({
+        code: "invalid_url",
+        message: "Invalid URL",
+        exitCode: ExitCode.Usage,
+      });
     return new CLIError({
       code: "unexpected_error",
-      message: error.message,
+      message: redactText(error.message),
       details: redact(error),
     });
   }

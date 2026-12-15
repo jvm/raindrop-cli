@@ -22,6 +22,7 @@ describe("partial bulk exit code", () => {
           mock.url,
           "bookmark",
           "bulk-update",
+          "--force",
           "--collection",
           "123",
           "--ids",
@@ -91,7 +92,7 @@ describe("partial bulk exit code", () => {
         items: [{ link: "https://a.example" }, { link: "https://b.example" }],
       };
       const result = await runCli(
-        ["--base-url", mock.url, "bookmark", "bulk-create", "-d", JSON.stringify(body)],
+        ["--base-url", mock.url, "bookmark", "bulk-create", "--force", "-d", JSON.stringify(body)],
         { env: { RAINDROP_ACCESS_TOKEN: "test" }, configDir: dir },
       );
       expect(result.code).toBe(6);
@@ -144,6 +145,7 @@ describe("partial bulk exit code", () => {
           mock.url,
           "bookmark",
           "bulk-update",
+          "--force",
           "--collection",
           "123",
           "--ids",

@@ -35,7 +35,13 @@ function cleanChildEnv(
   for (const [k, v] of Object.entries(process.env)) {
     if (!k.startsWith("RAINDROP_") && v !== undefined) inherited[k] = v;
   }
-  return { ...inherited, RAINDROP_CONFIG_DIR: configDir, ...overrides };
+  return {
+    ...inherited,
+    RAINDROP_CONFIG_DIR: configDir,
+    RAINDROP_TELEMETRY: "0",
+    XDG_STATE_HOME: join(configDir, "state"),
+    ...overrides,
+  };
 }
 
 /**

@@ -6,6 +6,42 @@
     "schema_version": { "type": "string" },
     "cli": { "const": "raindrop" },
     "version": { "type": "string" },
-    "commands": { "type": "object" }
+    "global_flags": { "type": "array", "items": { "type": "string" } },
+    "command_aliases": { "type": "object", "additionalProperties": { "type": "string" } },
+    "commands": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["summary", "examples", "arguments", "flags", "required_flags", "safety"],
+        "properties": {
+          "summary": { "type": "string" },
+          "examples": { "type": "array", "items": { "type": "string" } },
+          "arguments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["name", "required", "variadic"],
+              "properties": {
+                "name": { "type": "string" },
+                "required": { "type": "boolean" },
+                "variadic": { "type": "boolean" }
+              }
+            }
+          },
+          "flags": { "type": "array", "items": { "type": "string" } },
+          "required_flags": { "type": "array", "items": { "type": "string" } },
+          "safety": {
+            "type": "object",
+            "required": ["mutates", "requires_force", "dry_run"],
+            "properties": {
+              "mutates": { "type": "boolean" },
+              "dry_run": { "type": "boolean" },
+              "requires_force": { "type": "boolean" },
+              "force_for": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    }
   }
 }

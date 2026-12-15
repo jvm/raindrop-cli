@@ -11,6 +11,7 @@ export const bookmarkSorts = [
   "domain",
   "-domain",
 ];
+export const bookmarkTypes = ["article", "image", "video", "audio", "document", "link"];
 export const collectionViews = ["list", "simple", "grid", "masonry"];
 export const exportFormats = ["csv", "html", "zip"];
 export const backupFormats = ["csv", "html"];
@@ -43,13 +44,40 @@ export function requireForce(force: boolean | undefined, what: string): void {
 
 export function intArg(value: string, name: string): number {
   const n = Number(value);
-  if (!Number.isInteger(n))
+  if (!/^-?\d+$/.test(value) || !Number.isSafeInteger(n))
     throw new CLIError({
       code: "invalid_integer",
       message: `${name} must be an integer`,
       exitCode: ExitCode.Usage,
     });
   return n;
+}
+
+export const collectionAliases = new Map([
+  ["all", 0],
+  ["inbox", -1],
+  ["unsorted", -1],
+  ["deleted", -99],
+  ["trash", -99],
+]);
+
+export function collectionArg(value: string, name = "--collection") {
+  return collectionAliases.get(value.toLowerCase()) ?? intArg(value, name);
+}
+
+export function bulkBookmarkTarget(collection: string, ids: string, action: "delete" | "update") {
+  const collectionId = collectionArg(collection);
+  if (collectionId === 0)
+    throw new CLIError({
+      code: "invalid_collection",
+      message: `bulk-${action} cannot target collection 0`,
+      hint: "Use a concrete collection id, -1, or -99",
+      exitCode: ExitCode.Usage,
+    });
+  return {
+    collectionId,
+    ids: ids.split(",").map((id) => intArg(id.trim(), "--ids")),
+  };
 }
 
 export function validateLimit(value: unknown): number {

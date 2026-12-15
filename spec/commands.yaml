@@ -56,7 +56,7 @@ commands:
     examples:
       - raindrop profile use work
   profile.delete:
-    summary: Delete a named profile (requires --force)
+    summary: Delete profile defaults, keeping credentials and active selection (requires --force)
     examples:
       - raindrop profile delete work --force
   user.get:
@@ -99,6 +99,7 @@ commands:
     summary: Update a collection
     examples:
       - raindrop collection update 123 --title "New Title" --public=false
+      - raindrop collection update 123 --parent 42 --dry-run
   collection.delete:
     summary: Delete a collection (requires --force)
     examples:
@@ -120,17 +121,18 @@ commands:
     examples:
       - raindrop collection collapse --all
   collection.merge:
-    summary: Merge collections into a target
+    summary: Merge collections into a target (requires --force)
     examples:
-      - raindrop collection merge --to 123 456 789
+      - raindrop collection merge --to 123 456 789 --force
   collection.clean-empty:
     summary: Remove empty collections (requires --force)
     examples:
       - raindrop collection clean-empty --force
   collection.empty-trash:
-    summary: Permanently empty Trash (requires --force)
+    summary: Permanently empty Trash (Deleted in Raindrop 7, requires --force)
     examples:
       - raindrop collection empty-trash --force
+      - raindrop collection empty-deleted --dry-run
   collection.cover.upload:
     summary: Upload a cover image for a collection
     examples:
@@ -168,14 +170,29 @@ commands:
     examples:
       - raindrop collection sharing join 123 --token <invite-token>
   bookmark.list:
-    summary: List one bounded page of bookmarks
+    summary: List bookmarks by page or fetch all remaining pages
     examples:
       - raindrop bookmark list --collection 0 --limit 50
-      - raindrop bookmark list --collection 0 --sort -created --search "tag:api"
+      - raindrop bookmark list --all --ndjson --fields _id,title,link
+      - raindrop bookmark list --collection 0 --sort -created --search "#api"
+      - raindrop bookmark list --collection 123 --nested
+      - raindrop drop list --collection inbox
+      - raindrop drops list --collection deleted
   bookmark.search:
-    summary: Search bookmarks with a query
+    summary: Search bookmarks with a query, filters, or both
     examples:
-      - raindrop bookmark search "tag:api type:article" --collection 0
+      - raindrop bookmark search "#api type:article" --collection 0
+      - raindrop bookmark search "typescript" --tag development --tag "web tools"
+      - raindrop bookmark search --untagged --updated-since 2026-01-01
+      - raindrop bookmark search "learning a new language" --semantic
+  bookmark.content:
+    summary: Read full bookmark text and metadata via Raindrop MCP
+    examples:
+      - raindrop bookmark content 123
+  mcp.tools:
+    summary: Discover supported read-only tools and their inputs on Raindrop MCP
+    examples:
+      - raindrop mcp tools
   bookmark.get:
     summary: Get a single bookmark by ID
     examples:
@@ -186,6 +203,7 @@ commands:
       - raindrop bookmark add https://developer.raindrop.io --tag api --tag docs
       - raindrop bookmark add https://example.com --collection 42 --important
       - raindrop bookmark add https://example.com --allow-duplicate
+      - raindrop bookmark add https://example.com --note "Follow up" --reminder 2027-06-01T10:00:00Z
   bookmark.create:
     summary: Create a bookmark with full JSON body
     examples:
@@ -194,6 +212,7 @@ commands:
     summary: Update a bookmark
     examples:
       - raindrop bookmark update 123 --title "New Title" --tag archived
+      - raindrop bookmark update 123 --excerpt "Reading list" --created 2026-01-15 --reminder off
   bookmark.delete:
     summary: Delete a bookmark (requires --force)
     examples:
@@ -216,17 +235,50 @@ commands:
       - raindrop bookmark suggest 123
       - raindrop bookmark suggest --url https://example.com
   bookmark.bulk-create:
-    summary: Create up to 100 bookmarks at once
+    summary: Create up to 100 bookmarks at once (requires --force)
     examples:
-      - raindrop bookmark bulk-create -d @bookmarks.json
+      - raindrop bookmark bulk-create -d @bookmarks.json --force
   bookmark.bulk-update:
-    summary: Update multiple bookmarks in a collection
+    summary: Update multiple bookmarks in a collection (requires --force)
     examples:
-      - raindrop bookmark bulk-update --collection 42 --ids 1,2,3 --tag archived
+      - raindrop bookmark bulk-update --collection 42 --ids 1,2,3 --tag archived --force
+      - raindrop bookmark bulk-update --collection 42 --ids 1,2 --to 99 --tag reading --dry-run
   bookmark.bulk-delete:
     summary: Delete multiple bookmarks (requires --force)
     examples:
       - raindrop bookmark bulk-delete --collection 42 --ids 1,2,3 --force
+  library.check:
+    summary: Report counts of broken, duplicate and untagged bookmarks
+    examples:
+      - raindrop library check
+  library.misplaced:
+    summary: Find bookmarks that may belong in another collection via Raindrop MCP
+    examples:
+      - raindrop library misplaced
+      - raindrop library misplaced --collection 42
+  library.mistagged:
+    summary: Find bookmarks with unsuitable tags via Raindrop MCP
+    examples:
+      - raindrop library mistagged
+      - raindrop library mistagged --tag development
+  library.duplicates:
+    summary: List bookmarks Raindrop identified as duplicates
+    examples:
+      - raindrop library duplicates --all --ndjson
+  library.broken:
+    summary: List links Raindrop marked as broken without visiting them
+    examples:
+      - raindrop library broken --collection 42 --nested
+  library.organize:
+    summary: Preview suggested moves and tags without changing the library
+    examples:
+      - raindrop library organize --dry-run
+      - raindrop library organize --collection 42 --limit 5
+  library.apply:
+    summary: Apply a reviewed organization plan after checking versions and scope
+    examples:
+      - raindrop library apply --data @plan.json --dry-run
+      - raindrop library apply --data @plan.json --force
   tag.list:
     summary: List tags for a collection
     examples:
@@ -236,9 +288,9 @@ commands:
     examples:
       - raindrop tag rename old-name new-name --collection 0
   tag.merge:
-    summary: Merge multiple tags into one
+    summary: Merge multiple tags into one (requires --force)
     examples:
-      - raindrop tag merge new-name old-a old-b --collection 0
+      - raindrop tag merge new-name old-a old-b --collection 0 --force
   tag.delete:
     summary: Delete tags (requires --force)
     examples:
@@ -251,6 +303,7 @@ commands:
     summary: List highlights (all or by collection)
     examples:
       - raindrop highlight list --page 0 --limit 50
+      - raindrop highlight list --all --fields _id,text --compact
       - raindrop highlight list --collection 42
   highlight.add:
     summary: Add a highlight to a bookmark
@@ -276,6 +329,11 @@ commands:
     summary: Parse an HTML bookmark import file
     examples:
       - raindrop import parse-file --file bookmarks.html
+  import.bookmarks:
+    summary: Import HTML or JSON; even --dry-run uploads HTML and checks URLs remotely
+    examples:
+      - raindrop import bookmarks --collection 42 --file bookmarks.html --dry-run
+      - raindrop import bookmarks --collection 42 --data @bookmarks.json
   export.bookmarks:
     summary: Export bookmarks as csv, html, or zip
     examples:
@@ -303,9 +361,10 @@ commands:
     examples:
       - raindrop jobs get <job-id>
   jobs.prune:
-    summary: Remove old job entries
+    summary: Remove old job entries (requires --force)
     examples:
-      - raindrop jobs prune --older-than 30d
+      - raindrop jobs prune --older-than 30d --dry-run
+      - raindrop jobs prune --older-than 30d --force
   feedback:
     summary: Record local feedback
     examples:
@@ -336,6 +395,8 @@ commands:
     summary: Raw API escape hatch
     examples:
       - raindrop api request GET /user
+      - raindrop api request GET https://example.com/status --absolute-url --no-auth
+      - raindrop api request DELETE /raindrop/123 --dry-run
       - raindrop api request PUT /raindrop/123 -d '{"important":true}'
   completion:
     summary: Generate shell completion script

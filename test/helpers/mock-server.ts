@@ -49,7 +49,8 @@ export async function createMockServer(): Promise<MockServer> {
         method: req.method ?? "GET",
         url: req.url ?? "/",
         headers: reqHeaders,
-        body: parsedBody,
+        body:
+          req.headers["content-type"] === "application/zip" ? Buffer.concat(chunks) : parsedBody,
       });
 
       const routeIndex = routes.findIndex(
@@ -65,7 +66,9 @@ export async function createMockServer(): Promise<MockServer> {
           ...route.headers,
         };
         res.writeHead(status, resHeaders);
-        res.end(route.body !== undefined ? JSON.stringify(route.body) : '{"result":true}');
+        res.end(
+          Buffer.isBuffer(route.body) ? route.body : JSON.stringify(route.body ?? { result: true }),
+        );
       } else {
         res.writeHead(404, { "Content-Type": "application/json" });
         res.end('{"result":false,"error":"mock route not found"}');

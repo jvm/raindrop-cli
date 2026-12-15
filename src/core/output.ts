@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from "node:util";
+
 export type OutputMode = "json" | "human";
 
 let colorEnabled = !process.env.NO_COLOR && process.stdout.isTTY;
@@ -10,30 +12,49 @@ export function isColorEnabled(): boolean {
   return colorEnabled;
 }
 
-export function writeJson(value: unknown): void {
-  process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
+export function writeJson(value: unknown, compact = false): void {
+  process.stdout.write(`${JSON.stringify(value, null, compact ? 0 : 2)}\n`);
 }
 
-export function writeOutput(value: unknown, human: string | undefined, mode: OutputMode): void {
-  if (mode === "human" && human) process.stdout.write(`${human}\n`);
-  else writeJson(value);
+export function safeText(text: string): string {
+  return stripVTControlCharacters(text).replace(/\p{Cc}/gu, " ");
 }
 
-export function table(rows: Array<Record<string, unknown>>, columns: string[]): string {
+export function writeOutput(
+  value: unknown,
+  human: string | undefined,
+  mode: OutputMode,
+  compact = false,
+): void {
+  if (mode === "human" && human)
+    process.stdout.write(`${human.split("\n").map(safeText).join("\n")}\n`);
+  else writeJson(value, compact);
+}
+
+export function table(
+  rows: Array<Record<string, unknown>>,
+  columns: string[],
+  width = process.stdout.columns || 120,
+): string {
   if (rows.length === 0) return "(none)";
-  const widths = columns.map((c) =>
-    Math.max(c.length, ...rows.map((r) => String(r[`${c}`] ?? "").length)),
+  const cells = rows.map((row) =>
+    columns.map((name) => safeText(String(Reflect.get(row, name) ?? ""))),
   );
-  // Use .at(i) instead of widths[i] — .at() is a CallExpression, which
-  // `detect-object-injection` does not flag.
-  const padCol = (c: string, i: number) => c.padEnd(widths.at(i) ?? c.length);
+  const budget = Math.max(columns.length, width - (columns.length - 1) * 2);
+  const widths = columns.map((c, i) =>
+    cells.reduce((n, row) => Math.max(n, Math.min(budget, row.at(i)?.length ?? 0)), c.length),
+  );
+  while (widths.reduce((sum, n) => sum + n, 0) > budget) {
+    const largest = Math.max(...widths);
+    widths.splice(widths.indexOf(largest), 1, largest - 1);
+  }
+  const padCol = (c: string, i: number) => {
+    const size = widths.at(i) ?? c.length;
+    return c.length > size ? `${c.slice(0, size - 1).toWellFormed()}…` : c.padEnd(size);
+  };
   const line = columns.map(padCol).join("  ");
   const sep = widths.map((w) => "-".repeat(w)).join("  ");
-  const body = rows
-    .map((r) =>
-      columns.map((c, i) => String(r[`${c}`] ?? "").padEnd(widths.at(i) ?? c.length)).join("  "),
-    )
-    .join("\n");
+  const body = cells.map((row) => row.map(padCol).join("  ")).join("\n");
   return `${line}\n${sep}\n${body}`;
 }
 
